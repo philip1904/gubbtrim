@@ -1,0 +1,485 @@
+begin;
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create schema if not exists gubbtrim;
+revoke all on schema gubbtrim from public, anon, authenticated;
+
+create table gubbtrim.profiles (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 1 and 32),
+  recovery_hash bytea not null unique
+);
+create table gubbtrim.devices (
+  auth_id uuid primary key references auth.users(id) on delete cascade,
+  profile_id uuid not null references gubbtrim.profiles(id) on delete cascade
+);
+create table gubbtrim.challenges (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references gubbtrim.profiles(id),
+  title text not null check (char_length(title) between 1 and 48),
+  invite_code text not null unique default upper(encode(extensions.gen_random_bytes(8), 'hex')),
+  started_on date not null,
+  ends_on date not null check (ends_on >= started_on)
+);
+create table gubbtrim.members (
+  challenge_id uuid not null references gubbtrim.challenges(id) on delete cascade,
+  profile_id uuid not null references gubbtrim.profiles(id),
+  joined_on date not null,
+  start_kg numeric(5,1) not null check (start_kg between 20 and 500),
+  target_kg numeric(5,1) not null check (target_kg between 20 and 500 and target_kg < start_kg),
+  color integer not null check (color >= 0),
+  primary key (challenge_id, profile_id)
+);
+create index members_by_profile on gubbtrim.members(profile_id);
+create table gubbtrim.entries (
+  challenge_id uuid not null,
+  profile_id uuid not null,
+  measured_on date not null,
+  weight numeric(5,1) check (weight between 20 and 500),
+  fat numeric(4,1) check (fat between 0 and 100),
+  muscle numeric(5,1) check (muscle between 0 and 500),
+  updated_at timestamptz not null default now(),
+  primary key (challenge_id, profile_id, measured_on),
+  foreign key (challenge_id, profile_id) references gubbtrim.members,
+  check (num_nonnulls(weight, fat, muscle) > 0)
+);
+create table gubbtrim.weight_events (
+  id bigint generated always as identity primary key,
+  challenge_id uuid not null,
+  profile_id uuid not null,
+  measured_on date not null,
+  weight numeric(5,1) check (weight between 20 and 500),
+  changed_at timestamptz not null default now(),
+  foreign key (challenge_id, profile_id) references gubbtrim.members
+);
+create index weight_events_by_member
+  on gubbtrim.weight_events(challenge_id, profile_id, measured_on desc, changed_at desc, id desc);
+create table gubbtrim.snapshots (
+  challenge_id uuid not null references gubbtrim.challenges(id) on delete cascade,
+  as_of date not null,
+  goal_kg integer not null,
+  lost_kg integer not null,
+  remaining_kg integer not null,
+  primary key (challenge_id, as_of)
+);
+create table gubbtrim.messages (
+  id uuid primary key default gen_random_uuid(),
+  challenge_id uuid not null,
+  profile_id uuid not null,
+  parent_id uuid references gubbtrim.messages(id),
+  body text not null default '' check (char_length(body) <= 1500),
+  photo text unique,
+  created_at timestamptz not null default now(),
+  foreign key (challenge_id, profile_id) references gubbtrim.members,
+  check (length(body) > 0 or photo is not null)
+);
+create index messages_by_challenge on gubbtrim.messages(challenge_id, created_at);
+create table gubbtrim.reactions (
+  message_id uuid not null references gubbtrim.messages on delete cascade,
+  profile_id uuid not null references gubbtrim.profiles,
+  primary key (message_id, profile_id)
+);
+create table gubbtrim.bumps (
+  challenge_id uuid not null,
+  from_id uuid not null,
+  to_id uuid not null,
+  sent_on date not null,
+  primary key (challenge_id, from_id, to_id, sent_on),
+  foreign key (challenge_id, from_id) references gubbtrim.members,
+  foreign key (challenge_id, to_id) references gubbtrim.members,
+  check (from_id <> to_id)
+);
+
+create function gubbtrim.today() returns date
+language sql stable set search_path = '' as $$
+  select (now() at time zone 'Europe/Stockholm')::date
+$$;
+
+create function gubbtrim.current_profile() returns uuid
+language sql stable set search_path = '' as $$
+  select profile_id from gubbtrim.devices where auth_id = (select auth.uid())
+$$;
+
+create function gubbtrim.make_snapshot(p_challenge uuid) returns void
+language plpgsql set search_path = '' as $$
+declare
+  challenge gubbtrim.challenges%rowtype;
+  cutoff date;
+  last_cutoff date;
+  today date := gubbtrim.today();
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_challenge::text, 0));
+  select * into strict challenge from gubbtrim.challenges where id = p_challenge;
+  cutoff := date_trunc('week', today::timestamp)::date - 1;
+  if today > challenge.ends_on then
+    cutoff := challenge.ends_on;
+  end if;
+  select max(as_of) into last_cutoff from gubbtrim.snapshots where challenge_id = p_challenge;
+  if cutoff < challenge.started_on or cutoff <= coalesce(last_cutoff, challenge.started_on - 1) then
+    return;
+  end if;
+  if 3 > (
+    select count(distinct e.profile_id) from gubbtrim.weight_events e
+    where e.challenge_id = p_challenge
+      and e.measured_on <= cutoff
+      and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
+      and (e.changed_at at time zone 'Europe/Stockholm')::date > coalesce(last_cutoff, challenge.started_on - 1)
+  ) then
+    return;
+  end if;
+  insert into gubbtrim.snapshots (challenge_id, as_of, goal_kg, lost_kg, remaining_kg)
+  select p_challenge, cutoff,
+    greatest(1, round(sum(m.start_kg - m.target_kg)))::integer,
+    round(sum(m.start_kg - coalesce(e.weight, m.start_kg)))::integer,
+    round(sum(greatest(0, coalesce(e.weight, m.start_kg) - m.target_kg)))::integer
+  from gubbtrim.members m
+  left join lateral (
+    select revisions.weight from (
+      select distinct on (e.measured_on) e.weight, e.measured_on from gubbtrim.weight_events e
+      where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id
+        and e.measured_on <= cutoff and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
+      order by e.measured_on desc, e.changed_at desc, e.id desc
+    ) revisions where revisions.weight is not null order by revisions.measured_on desc limit 1
+  ) e on true
+  where m.challenge_id = p_challenge and m.joined_on <= cutoff;
+end
+$$;
+
+create function gubbtrim.group_payload(p_challenge uuid, p_profile uuid) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'challenge', jsonb_build_object(
+      'id', c.id, 'title', c.title, 'owner_id', c.owner_id, 'invite_code', c.invite_code,
+      'started_on', c.started_on, 'ends_on', c.ends_on
+    ),
+    'members', coalesce((
+      select jsonb_agg(jsonb_build_object('id', m.profile_id, 'name', p.name, 'color', m.color,
+        'joined_on', m.joined_on, 'start_kg', m.start_kg, 'target_kg', m.target_kg,
+        'bumped', exists(select 1 from gubbtrim.bumps b where b.challenge_id = c.id
+          and b.from_id = p_profile and b.to_id = m.profile_id and b.sent_on = gubbtrim.today()),
+        'series', jsonb_build_object(
+          'weight', jsonb_build_array(jsonb_build_object('date', m.joined_on, 'value', 100)) || coalesce((
+            select jsonb_agg(jsonb_build_object('date', e.measured_on,
+              'value', greatest(0, round(100 * (e.weight - m.target_kg) / (m.start_kg - m.target_kg)))) order by e.measured_on)
+            from gubbtrim.entries e
+            where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id and e.weight is not null
+          ), '[]'::jsonb),
+          'weight_kg', jsonb_build_array(jsonb_build_object('date', m.joined_on, 'value', m.start_kg)) || coalesce((
+            select jsonb_agg(jsonb_build_object('date', e.measured_on, 'value', e.weight) order by e.measured_on)
+            from gubbtrim.entries e
+            where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id and e.weight is not null
+          ), '[]'::jsonb),
+          'fat', coalesce((
+            select jsonb_agg(jsonb_build_object('date', measured_on, 'value', fat - first_fat) order by measured_on)
+            from (select measured_on, fat, first_value(fat) over (order by measured_on) as first_fat
+              from gubbtrim.entries where challenge_id = m.challenge_id and profile_id = m.profile_id and fat is not null) f
+          ), '[]'::jsonb),
+          'muscle', coalesce((
+            select jsonb_agg(jsonb_build_object('date', measured_on, 'value', muscle - first_muscle) order by measured_on)
+            from (select measured_on, muscle, first_value(muscle) over (order by measured_on) as first_muscle
+              from gubbtrim.entries where challenge_id = m.challenge_id and profile_id = m.profile_id and muscle is not null) mu
+          ), '[]'::jsonb)
+        )
+      ) order by m.color)
+      from gubbtrim.members m join gubbtrim.profiles p on p.id = m.profile_id where m.challenge_id = c.id
+    ), '[]'::jsonb),
+    'own', (
+      select jsonb_build_object('start_kg', m.start_kg, 'target_kg', m.target_kg, 'joined_on', m.joined_on,
+        'entries', coalesce((select jsonb_agg(jsonb_build_object(
+          'date', e.measured_on, 'weight', e.weight, 'fat', e.fat, 'muscle', e.muscle
+        ) order by e.measured_on) from gubbtrim.entries e
+          where e.challenge_id = c.id and e.profile_id = p_profile), '[]'::jsonb)
+      ) from gubbtrim.members m where m.challenge_id = c.id and m.profile_id = p_profile
+    ),
+    'snapshots', coalesce((
+      select jsonb_agg(jsonb_build_object('date', as_of, 'goal', goal_kg, 'lost', lost_kg,
+        'remaining', remaining_kg, 'percent', round(100.0 * remaining_kg / goal_kg)) order by as_of)
+      from gubbtrim.snapshots where challenge_id = c.id
+    ), '[]'::jsonb),
+    'received', coalesce((
+      select jsonb_agg(p.name order by p.name) from gubbtrim.bumps b
+      join gubbtrim.profiles p on p.id = b.from_id
+      where b.challenge_id = c.id and b.to_id = p_profile and b.sent_on = gubbtrim.today()
+    ), '[]'::jsonb)
+  )
+  from gubbtrim.challenges c where c.id = p_challenge
+$$;
+
+create function public.gubbtrim_image_access(p_path text, p_write boolean) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  photo_challenge uuid;
+  uploader_id uuid;
+  me uuid := gubbtrim.current_profile();
+begin
+  if me is null or p_path !~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.jpg$' then
+    return false;
+  end if;
+  begin
+    photo_challenge := split_part(p_path, '/', 1)::uuid;
+    uploader_id := split_part(p_path, '/', 2)::uuid;
+  exception when invalid_text_representation then
+    return false;
+  end;
+  return exists(select 1 from gubbtrim.members m where m.challenge_id = photo_challenge and m.profile_id = me)
+    and (uploader_id = me or (
+      not p_write and exists(select 1 from gubbtrim.messages m where m.challenge_id = photo_challenge and m.photo = p_path)
+    ));
+end
+$$;
+revoke all on function public.gubbtrim_image_access(text, boolean) from public, anon;
+grant execute on function public.gubbtrim_image_access(text, boolean) to authenticated;
+
+insert into storage.buckets(id, name, public, file_size_limit, allowed_mime_types)
+values ('gubbtrim-chat', 'gubbtrim-chat', false, 2097152, array['image/jpeg']);
+create policy gubbtrim_read_photo on storage.objects for select to authenticated
+using (bucket_id = 'gubbtrim-chat' and public.gubbtrim_image_access(name, false));
+create policy gubbtrim_upload_photo on storage.objects for insert to authenticated
+with check (bucket_id = 'gubbtrim-chat' and public.gubbtrim_image_access(name, true));
+create policy gubbtrim_remove_own_photo on storage.objects for delete to authenticated
+using (bucket_id = 'gubbtrim-chat' and public.gubbtrim_image_access(name, true));
+
+create function public.gubbtrim_api(p_action text, p_payload jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+<<gubbtrim_api>>
+declare
+  device uuid := auth.uid();
+  me uuid := gubbtrim.current_profile();
+  today date := gubbtrim.today();
+  code text;
+  name_value text;
+  challenge_id uuid;
+  challenge gubbtrim.challenges%rowtype;
+  member gubbtrim.members%rowtype;
+  new_date date;
+  start_kg numeric(5,1);
+  target_kg numeric(5,1);
+  weight numeric(5,1);
+  previous_weight numeric(5,1);
+  fat numeric(4,1);
+  muscle numeric(5,1);
+  peer uuid;
+  message_id uuid;
+  parent_id uuid;
+  photo text;
+  body text;
+  response jsonb;
+begin
+  if device is null then
+    raise exception 'Logga in igen.';
+  end if;
+  if p_action = 'home' then
+    return jsonb_build_object('today', today, 'profile', (
+      select jsonb_build_object('id', id, 'name', name) from gubbtrim.profiles where id = me
+    ), 'challenges', coalesce((
+      select jsonb_agg(jsonb_build_object('id', c.id, 'title', c.title, 'ends_on', c.ends_on)
+        order by (c.ends_on < today), c.started_on desc, c.id)
+      from gubbtrim.challenges c join gubbtrim.members m on m.challenge_id = c.id
+      where m.profile_id = me
+    ), '[]'::jsonb));
+  end if;
+
+  if p_action = 'restore' then
+    code := lower(regexp_replace(coalesce(p_payload->>'code', ''), '[[:space:]-]', '', 'g'));
+    if me is not null or code !~ '^[a-f0-9]{32}$' then
+      raise exception 'Kontrollera återställningskoden.';
+    end if;
+    select id into me from gubbtrim.profiles where recovery_hash = extensions.digest(code, 'sha256');
+    if me is null then
+      raise exception 'Återställningskoden hittades inte.';
+    end if;
+    insert into gubbtrim.devices(auth_id, profile_id) values (device, me);
+    return jsonb_build_object('ok', true);
+  end if;
+
+  if p_action in ('create', 'join') then
+    start_kg := (p_payload->>'start_kg')::numeric;
+    target_kg := (p_payload->>'target_kg')::numeric;
+    if start_kg is null or target_kg is null or start_kg not between 20 and 500
+      or target_kg not between 20 and 500 or target_kg >= start_kg then
+      raise exception 'Fyll i startvikt och en lägre målvikt.';
+    end if;
+    if me is null then
+      name_value := btrim(coalesce(p_payload->>'name', ''));
+      if char_length(name_value) not between 1 and 32 then
+        raise exception 'Fyll i ditt namn.';
+      end if;
+      code := encode(extensions.gen_random_bytes(16), 'hex');
+      insert into gubbtrim.profiles(name, recovery_hash) values (name_value, extensions.digest(code, 'sha256'))
+        returning id into me;
+      insert into gubbtrim.devices(auth_id, profile_id) values (device, me);
+    end if;
+    if p_action = 'create' then
+      name_value := btrim(coalesce(p_payload->>'title', ''));
+      new_date := (p_payload->>'ends_on')::date;
+      if char_length(name_value) not between 1 and 48 or new_date is null or new_date < today then
+        raise exception 'Välj ett namn och ett giltigt slutdatum.';
+      end if;
+      insert into gubbtrim.challenges(owner_id, title, started_on, ends_on)
+        values (me, name_value, today, new_date) returning id into challenge_id;
+    else
+      select c.id into challenge_id from gubbtrim.challenges c
+      where c.invite_code = upper(regexp_replace(coalesce(p_payload->>'invite_code', ''), '[[:space:]-]', '', 'g'))
+        and (p_payload->>'challenge_id' is null or c.id::text = p_payload->>'challenge_id');
+      if challenge_id is null then
+        raise exception 'Utmaningen hittades inte. Kontrollera inbjudningslösenordet.';
+      end if;
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
+    if exists(select 1 from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me) then
+      return jsonb_build_object('challenge_id', challenge_id);
+    end if;
+    if exists(select 1 from gubbtrim.challenges c where c.id = challenge_id and c.ends_on < today) then
+      raise exception 'Utmaningen har avslutats.';
+    end if;
+    insert into gubbtrim.members(challenge_id, profile_id, joined_on, start_kg, target_kg, color)
+    select gubbtrim_api.challenge_id, me, today, gubbtrim_api.start_kg, gubbtrim_api.target_kg, count(*)::integer
+    from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id;
+    return jsonb_build_object('challenge_id', challenge_id, 'recovery_code', code);
+  end if;
+
+  if me is null then
+    raise exception 'Gå med i en utmaning först.';
+  end if;
+  if p_action = 'recovery' then
+    code := encode(extensions.gen_random_bytes(16), 'hex');
+    update gubbtrim.profiles set recovery_hash = extensions.digest(code, 'sha256') where id = me;
+    return jsonb_build_object('recovery_code', code);
+  end if;
+  challenge_id := (p_payload->>'challenge_id')::uuid;
+  select m.* into member from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
+  if not found then
+    raise exception 'Du behöver vara med i gruppen.';
+  end if;
+  select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
+
+  case p_action
+  when 'group' then
+    perform gubbtrim.make_snapshot(challenge_id);
+    return gubbtrim.group_payload(challenge_id, me);
+  when 'end_date' then
+    perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
+    select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
+    new_date := (p_payload->>'ends_on')::date;
+    if challenge.owner_id <> me or challenge.ends_on < today or new_date is null or new_date < today then
+      raise exception 'Gruppens administratör kan välja ett framtida slutdatum eller dagens datum.';
+    end if;
+    update gubbtrim.challenges set ends_on = new_date where id = challenge_id;
+  when 'entry' then
+    perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
+    select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
+    new_date := (p_payload->>'date')::date;
+    weight := (p_payload->>'weight')::numeric;
+    fat := (p_payload->>'fat')::numeric;
+    muscle := (p_payload->>'muscle')::numeric;
+    if challenge.ends_on < today or new_date is null or new_date < member.joined_on
+      or new_date > least(today, challenge.ends_on) then
+      raise exception 'Välj en dag under utmaningen fram till idag.';
+    end if;
+    if num_nonnulls(weight, fat, muscle) = 0 or weight not between 20 and 500
+      or fat not between 0 and 100 or muscle not between 0 and 500 then
+      raise exception 'Kontrollera dina mätvärden och fyll i minst ett värde.';
+    end if;
+    select e.weight into previous_weight from gubbtrim.entries e
+    where e.challenge_id = gubbtrim_api.challenge_id and e.profile_id = me and e.measured_on = new_date;
+    insert into gubbtrim.entries as previous (challenge_id, profile_id, measured_on, weight, fat, muscle)
+    values (gubbtrim_api.challenge_id, me, new_date, gubbtrim_api.weight, gubbtrim_api.fat, gubbtrim_api.muscle)
+    on conflict on constraint entries_pkey do update set
+      weight = excluded.weight, fat = excluded.fat, muscle = excluded.muscle, updated_at = now()
+    where (previous.weight, previous.fat, previous.muscle)
+      is distinct from (excluded.weight, excluded.fat, excluded.muscle);
+    if weight is distinct from previous_weight then
+      insert into gubbtrim.weight_events(challenge_id, profile_id, measured_on, weight)
+      values (gubbtrim_api.challenge_id, me, new_date, gubbtrim_api.weight);
+    end if;
+  when 'bump' then
+    peer := (p_payload->>'profile_id')::uuid;
+    if peer = me or not exists(select 1 from gubbtrim.members m
+      where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = peer) then
+      raise exception 'Välj en kompis i gruppen.';
+    end if;
+    insert into gubbtrim.bumps values (challenge_id, me, peer, today) on conflict do nothing;
+  when 'chat' then
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', m.id, 'profile_id', m.profile_id, 'name', p.name, 'color', gm.color, 'parent_id', m.parent_id,
+      'text', m.body, 'photo', m.photo, 'created_at', m.created_at,
+      'reactions', coalesce((select jsonb_agg(jsonb_build_object('id', rp.id, 'name', rp.name) order by rp.name)
+        from gubbtrim.reactions r join gubbtrim.profiles rp on rp.id = r.profile_id where r.message_id = m.id), '[]'::jsonb)
+    ) order by m.created_at, m.id), '[]'::jsonb) into response
+    from gubbtrim.messages m join gubbtrim.profiles p on p.id = m.profile_id
+    join gubbtrim.members gm on gm.challenge_id = m.challenge_id and gm.profile_id = m.profile_id
+    where m.challenge_id = gubbtrim_api.challenge_id;
+    return response;
+  when 'message' then
+    parent_id := (p_payload->>'parent_id')::uuid;
+    message_id := (p_payload->>'message_id')::uuid;
+    photo := nullif(p_payload->>'photo', '');
+    body := btrim(coalesce(p_payload->>'text', ''));
+    if char_length(body) > 1500 or (body = '' and photo is null) then
+      raise exception 'Skriv något eller lägg till en bild.';
+    end if;
+    if parent_id is not null and not exists(select 1 from gubbtrim.messages m
+      where m.id = gubbtrim_api.parent_id and m.challenge_id = gubbtrim_api.challenge_id and m.parent_id is null) then
+      raise exception 'Kommentaren behöver höra till ett inlägg i gruppen.';
+    end if;
+    if photo is not null and (
+      split_part(photo, '/', 1) <> challenge_id::text or not public.gubbtrim_image_access(photo, true)
+      or not exists(select 1 from storage.objects s where s.bucket_id = 'gubbtrim-chat' and s.name = photo)
+    ) then
+      raise exception 'Bilden kunde inte användas.';
+    end if;
+    insert into gubbtrim.messages(id, challenge_id, profile_id, parent_id, body, photo)
+      values (coalesce(message_id, gen_random_uuid()), challenge_id, me, parent_id, body, photo)
+      on conflict (id) do nothing;
+  when 'reaction' then
+    message_id := (p_payload->>'message_id')::uuid;
+    if not exists(select 1 from gubbtrim.messages m where m.id = message_id and m.challenge_id = gubbtrim_api.challenge_id) then
+      raise exception 'Inlägget finns inte i gruppen.';
+    end if;
+    if (p_payload->>'active')::boolean is true then
+      insert into gubbtrim.reactions values (message_id, me) on conflict do nothing;
+    else
+      delete from gubbtrim.reactions r where r.message_id = gubbtrim_api.message_id and r.profile_id = me;
+    end if;
+  else
+    raise exception 'Okänd åtgärd.';
+  end case;
+  return jsonb_build_object('ok', true);
+end
+$$;
+
+revoke all on function public.gubbtrim_api(text,jsonb) from public, anon;
+grant execute on function public.gubbtrim_api(text,jsonb) to authenticated;
+
+-- Keep privileged implementations outside the exposed API schema.
+create schema gubbtrim_access;
+revoke all on schema gubbtrim_access from public, anon, authenticated;
+grant usage on schema gubbtrim_access to authenticated;
+alter function public.gubbtrim_api(text,jsonb) set schema gubbtrim_access;
+alter function public.gubbtrim_image_access(text,boolean) set schema gubbtrim_access;
+
+create function public.gubbtrim_api(p_action text, p_payload jsonb default '{}'::jsonb) returns jsonb
+language sql security invoker set search_path = '' as $$
+  select gubbtrim_access.gubbtrim_api(p_action, p_payload)
+$$;
+create function public.gubbtrim_image_access(p_path text, p_write boolean) returns boolean
+language sql stable security invoker set search_path = '' as $$
+  select gubbtrim_access.gubbtrim_image_access(p_path, p_write)
+$$;
+revoke all on function public.gubbtrim_api(text,jsonb) from public, anon;
+revoke all on function public.gubbtrim_image_access(text,boolean) from public, anon;
+grant execute on function public.gubbtrim_api(text,jsonb) to authenticated;
+grant execute on function public.gubbtrim_image_access(text,boolean) to authenticated;
+
+alter table gubbtrim.profiles enable row level security;
+alter table gubbtrim.devices enable row level security;
+alter table gubbtrim.challenges enable row level security;
+alter table gubbtrim.members enable row level security;
+alter table gubbtrim.entries enable row level security;
+alter table gubbtrim.weight_events enable row level security;
+alter table gubbtrim.snapshots enable row level security;
+alter table gubbtrim.messages enable row level security;
+alter table gubbtrim.reactions enable row level security;
+alter table gubbtrim.bumps enable row level security;
+commit;
