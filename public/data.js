@@ -210,6 +210,12 @@ class SupabaseGubbtrim {
     });
   }
 
+  async inviteSchedule(challengeId, code) {
+    return this.request('/rest/v1/rpc/gubbtrim_invite_schedule', {
+      method: 'POST', body: { p_challenge_id: challengeId, p_invite_code: code },
+    });
+  }
+
   async photo(path) {
     if (this.photoUrls.has(path)) return this.photoUrls.get(path);
     const session = await this.ensureSession();

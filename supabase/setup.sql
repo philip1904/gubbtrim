@@ -20,7 +20,8 @@ create table gubbtrim.challenges (
   title text not null check (char_length(title) between 1 and 48),
   invite_code text not null unique default upper(encode(extensions.gen_random_bytes(8), 'hex')),
   started_on date not null,
-  ends_on date not null check (ends_on >= started_on)
+  ends_on date not null check (ends_on >= started_on),
+  require_start_weighin boolean not null default false
 );
 create table gubbtrim.members (
   challenge_id uuid not null references gubbtrim.challenges(id) on delete cascade,
@@ -29,6 +30,9 @@ create table gubbtrim.members (
   start_kg numeric(5,1) not null check (start_kg between 20 and 500),
   target_kg numeric(5,1) not null check (target_kg between 20 and 500 and target_kg < start_kg),
   color integer not null check (color >= 0),
+  start_confirmed_on date,
+  previous_start_kg numeric(5,1),
+  previous_target_kg numeric(5,1),
   primary key (challenge_id, profile_id)
 );
 create index members_by_profile on gubbtrim.members(profile_id);
@@ -120,9 +124,12 @@ begin
     return;
   end if;
   if 3 > (
-    select count(distinct e.profile_id) from gubbtrim.weight_events e
+    select count(distinct e.profile_id)
+    from gubbtrim.weight_events e
+    join gubbtrim.members m on m.challenge_id = e.challenge_id and m.profile_id = e.profile_id
     where e.challenge_id = p_challenge
-      and e.measured_on <= cutoff
+      and e.measured_on between challenge.started_on and cutoff
+      and (not challenge.require_start_weighin or m.start_confirmed_on <= cutoff)
       and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
       and (e.changed_at at time zone 'Europe/Stockholm')::date > coalesce(last_cutoff, challenge.started_on - 1)
   ) then
@@ -138,11 +145,13 @@ begin
     select revisions.weight from (
       select distinct on (e.measured_on) e.weight, e.measured_on from gubbtrim.weight_events e
       where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id
-        and e.measured_on <= cutoff and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
+        and e.measured_on between challenge.started_on and cutoff
+        and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
       order by e.measured_on desc, e.changed_at desc, e.id desc
     ) revisions where revisions.weight is not null order by revisions.measured_on desc limit 1
   ) e on true
-  where m.challenge_id = p_challenge and m.joined_on <= cutoff;
+  where m.challenge_id = p_challenge and m.joined_on <= cutoff
+    and (not challenge.require_start_weighin or m.start_confirmed_on <= cutoff);
 end
 $$;
 
@@ -151,51 +160,66 @@ language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'challenge', jsonb_build_object(
       'id', c.id, 'title', c.title, 'owner_id', c.owner_id, 'invite_code', c.invite_code,
-      'started_on', c.started_on, 'ends_on', c.ends_on
+      'started_on', c.started_on, 'ends_on', c.ends_on, 'require_start_weighin', c.require_start_weighin
     ),
     'members', coalesce((
       select jsonb_agg(jsonb_build_object('id', m.profile_id, 'name', p.name, 'color', m.color,
-        'joined_on', m.joined_on, 'start_kg', m.start_kg, 'target_kg', m.target_kg,
+        'joined_on', m.joined_on, 'start_pending', not baseline.ready,
+        'start_kg', case when baseline.ready then m.start_kg end, 'target_kg', m.target_kg,
         'bumped', exists(select 1 from gubbtrim.bumps b where b.challenge_id = c.id
           and b.from_id = p_profile and b.to_id = m.profile_id and b.sent_on = gubbtrim.today()),
         'series', jsonb_build_object(
-          'weight', jsonb_build_array(jsonb_build_object('date', m.joined_on, 'value', 100)) || coalesce((
+          'weight', (case when baseline.ready then jsonb_build_array(jsonb_build_object('date', baseline.start_on, 'value', 100))
+                         else '[]'::jsonb end) || coalesce((
             select jsonb_agg(jsonb_build_object('date', e.measured_on,
               'value', greatest(0, round(100 * (e.weight - m.target_kg) / (m.start_kg - m.target_kg)))) order by e.measured_on)
             from gubbtrim.entries e
-            where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id and e.weight is not null
+            where baseline.ready and e.challenge_id = m.challenge_id and e.profile_id = m.profile_id
+              and e.measured_on >= baseline.start_on and e.weight is not null
           ), '[]'::jsonb),
-          'weight_kg', jsonb_build_array(jsonb_build_object('date', m.joined_on, 'value', m.start_kg)) || coalesce((
+          'weight_kg', (case when baseline.ready then jsonb_build_array(jsonb_build_object('date', baseline.start_on, 'value', m.start_kg))
+                            else '[]'::jsonb end) || coalesce((
             select jsonb_agg(jsonb_build_object('date', e.measured_on, 'value', e.weight) order by e.measured_on)
             from gubbtrim.entries e
-            where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id and e.weight is not null
+            where baseline.ready and e.challenge_id = m.challenge_id and e.profile_id = m.profile_id
+              and e.measured_on >= baseline.start_on and e.weight is not null
           ), '[]'::jsonb),
           'fat', coalesce((
             select jsonb_agg(jsonb_build_object('date', measured_on, 'value', fat - first_fat) order by measured_on)
             from (select measured_on, fat, first_value(fat) over (order by measured_on) as first_fat
-              from gubbtrim.entries where challenge_id = m.challenge_id and profile_id = m.profile_id and fat is not null) f
+              from gubbtrim.entries where baseline.ready and challenge_id = m.challenge_id and profile_id = m.profile_id
+                and measured_on >= baseline.start_on and fat is not null) f
           ), '[]'::jsonb),
           'muscle', coalesce((
             select jsonb_agg(jsonb_build_object('date', measured_on, 'value', muscle - first_muscle) order by measured_on)
             from (select measured_on, muscle, first_value(muscle) over (order by measured_on) as first_muscle
-              from gubbtrim.entries where challenge_id = m.challenge_id and profile_id = m.profile_id and muscle is not null) mu
+              from gubbtrim.entries where baseline.ready and challenge_id = m.challenge_id and profile_id = m.profile_id
+                and measured_on >= baseline.start_on and muscle is not null) mu
           ), '[]'::jsonb)
         )
       ) order by m.color)
-      from gubbtrim.members m join gubbtrim.profiles p on p.id = m.profile_id where m.challenge_id = c.id
+      from gubbtrim.members m join gubbtrim.profiles p on p.id = m.profile_id
+      cross join lateral (select not c.require_start_weighin or m.start_confirmed_on is not null as ready,
+        case when c.require_start_weighin then c.started_on else m.joined_on end as start_on) baseline
+      where m.challenge_id = c.id
     ), '[]'::jsonb),
     'own', (
-      select jsonb_build_object('start_kg', m.start_kg, 'target_kg', m.target_kg, 'joined_on', m.joined_on,
+      select jsonb_build_object('start_kg', case when baseline.ready then m.start_kg end, 'target_kg', m.target_kg,
+        'joined_on', greatest(c.started_on, m.joined_on), 'start_on', baseline.start_on, 'start_pending', not baseline.ready,
         'entries', coalesce((select jsonb_agg(jsonb_build_object(
           'date', e.measured_on, 'weight', e.weight, 'fat', e.fat, 'muscle', e.muscle
         ) order by e.measured_on) from gubbtrim.entries e
-          where e.challenge_id = c.id and e.profile_id = p_profile), '[]'::jsonb)
-      ) from gubbtrim.members m where m.challenge_id = c.id and m.profile_id = p_profile
+          where baseline.ready and e.challenge_id = c.id and e.profile_id = p_profile
+            and e.measured_on >= baseline.start_on), '[]'::jsonb)
+      ) from gubbtrim.members m
+      cross join lateral (select not c.require_start_weighin or m.start_confirmed_on is not null as ready,
+        case when c.require_start_weighin then c.started_on else m.joined_on end as start_on) baseline
+      where m.challenge_id = c.id and m.profile_id = p_profile
     ),
     'snapshots', coalesce((
       select jsonb_agg(jsonb_build_object('date', as_of, 'goal', goal_kg, 'lost', lost_kg,
         'remaining', remaining_kg, 'percent', round(100.0 * remaining_kg / goal_kg)) order by as_of)
-      from gubbtrim.snapshots where challenge_id = c.id
+      from gubbtrim.snapshots where challenge_id = c.id and as_of >= c.started_on
     ), '[]'::jsonb),
     'received', coalesce((
       select jsonb_agg(p.name order by p.name) from gubbtrim.bumps b
@@ -330,11 +354,21 @@ begin
     if exists(select 1 from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me) then
       return jsonb_build_object('challenge_id', challenge_id);
     end if;
-    if exists(select 1 from gubbtrim.challenges c where c.id = challenge_id and c.ends_on < today) then
+    select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
+    if challenge.ends_on < today then
       raise exception 'Utmaningen har avslutats.';
     end if;
-    insert into gubbtrim.members(challenge_id, profile_id, joined_on, start_kg, target_kg, color)
-    select gubbtrim_api.challenge_id, me, today, gubbtrim_api.start_kg, gubbtrim_api.target_kg, count(*)::integer
+    if challenge.require_start_weighin then
+      if today < challenge.started_on then
+        raise exception 'Anmälan öppnar %. Väg dig på startdagen.', to_char(challenge.started_on, 'DD/MM');
+      end if;
+      if (p_payload->>'start_measured_on') is distinct from challenge.started_on::text then
+        raise exception 'Öppna inbjudan eller uppdatera appen och ange din vikt från %.', to_char(challenge.started_on, 'DD/MM');
+      end if;
+    end if;
+    insert into gubbtrim.members(challenge_id, profile_id, joined_on, start_kg, target_kg, color, start_confirmed_on)
+    select gubbtrim_api.challenge_id, me, today, gubbtrim_api.start_kg, gubbtrim_api.target_kg, count(*)::integer,
+      case when challenge.require_start_weighin then today end
     from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id;
     return jsonb_build_object('challenge_id', challenge_id, 'recovery_code', code);
   end if;
@@ -362,18 +396,48 @@ begin
     perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
     select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
     new_date := (p_payload->>'ends_on')::date;
-    if challenge.owner_id <> me or challenge.ends_on < today or new_date is null or new_date < today then
+    if challenge.owner_id <> me or challenge.ends_on < today or new_date is null
+      or new_date < greatest(today, challenge.started_on) then
       raise exception 'Gruppens administratör kan välja ett framtida slutdatum eller dagens datum.';
     end if;
     update gubbtrim.challenges set ends_on = new_date where id = challenge_id;
+  when 'start_weighin' then
+    perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
+    select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
+    select m.* into strict member from gubbtrim.members m
+    where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
+    if not challenge.require_start_weighin or member.start_confirmed_on is not null then
+      raise exception 'Din startvikt är redan låst.';
+    end if;
+    if today < challenge.started_on or today > challenge.ends_on then
+      raise exception 'Startinvägningen kan registreras från % till och med slutdagen.', to_char(challenge.started_on, 'DD/MM');
+    end if;
+    start_kg := (p_payload->>'start_kg')::numeric;
+    target_kg := coalesce((p_payload->>'target_kg')::numeric, member.target_kg);
+    if start_kg is null or start_kg not between 20 and 500 or target_kg not between 20 and 500
+      or target_kg >= start_kg then
+      raise exception 'Fyll i startvikt och en lägre målvikt.';
+    end if;
+    if target_kg <> member.target_kg and member.target_kg < start_kg then
+      raise exception 'Din tidigare målvikt gäller.';
+    end if;
+    update gubbtrim.members m
+      set previous_start_kg = m.start_kg, previous_target_kg = m.target_kg,
+          start_kg = gubbtrim_api.start_kg, target_kg = gubbtrim_api.target_kg, start_confirmed_on = today
+    where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
   when 'entry' then
     perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
     select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
+    select m.* into strict member from gubbtrim.members m
+    where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
+    if challenge.require_start_weighin and member.start_confirmed_on is null then
+      raise exception 'Registrera din vikt från startdagen först.';
+    end if;
     new_date := (p_payload->>'date')::date;
     weight := (p_payload->>'weight')::numeric;
     fat := (p_payload->>'fat')::numeric;
     muscle := (p_payload->>'muscle')::numeric;
-    if challenge.ends_on < today or new_date is null or new_date < member.joined_on
+    if challenge.ends_on < today or new_date is null or new_date < greatest(member.joined_on, challenge.started_on)
       or new_date > least(today, challenge.ends_on) then
       raise exception 'Välj en dag under utmaningen fram till idag.';
     end if;
@@ -471,6 +535,26 @@ revoke all on function public.gubbtrim_api(text,jsonb) from public, anon;
 revoke all on function public.gubbtrim_image_access(text,boolean) from public, anon;
 grant execute on function public.gubbtrim_api(text,jsonb) to authenticated;
 grant execute on function public.gubbtrim_image_access(text,boolean) to authenticated;
+
+-- An invitation link can display its start date before an account exists.
+create function gubbtrim_access.invite_schedule(p_challenge_id uuid, p_invite_code text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('today', gubbtrim.today(),
+    'start_on', case when c.require_start_weighin then c.started_on end, 'ends_on', c.ends_on)
+  from gubbtrim.challenges c
+  where (p_challenge_id is null or c.id = p_challenge_id)
+    and (p_invite_code is null or c.invite_code = upper(regexp_replace(p_invite_code, '[[:space:]-]', '', 'g')))
+    and (p_challenge_id is not null or p_invite_code is not null)
+$$;
+create function public.gubbtrim_invite_schedule(p_challenge_id uuid, p_invite_code text) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  select gubbtrim_access.invite_schedule(p_challenge_id, p_invite_code)
+$$;
+grant usage on schema gubbtrim_access to anon;
+revoke all on function gubbtrim_access.invite_schedule(uuid,text) from public;
+revoke all on function public.gubbtrim_invite_schedule(uuid,text) from public;
+grant execute on function gubbtrim_access.invite_schedule(uuid,text) to anon, authenticated;
+grant execute on function public.gubbtrim_invite_schedule(uuid,text) to anon, authenticated;
 
 alter table gubbtrim.profiles enable row level security;
 alter table gubbtrim.devices enable row level security;

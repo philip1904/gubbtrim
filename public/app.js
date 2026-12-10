@@ -13,9 +13,13 @@ const sv0 = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 });
 const sv1 = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const shortDate = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'short', timeZone: 'Europe/Stockholm' });
 const monthDay = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'long', timeZone: 'Europe/Stockholm' });
+const weekdayDate = new Intl.DateTimeFormat('sv-SE', {
+  weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Stockholm',
+});
 const longDate = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Stockholm' });
 const chatTime = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' });
 const formatDay = (day, long = false) => (long ? longDate : shortDate).format(new Date(day + 'T12:00:00Z'));
+const formatStartDay = day => weekdayDate.format(new Date(day + 'T12:00:00Z'));
 const number = (value, decimals = 0) => (decimals ? sv1 : sv0).format(value);
 const signed = (value, decimals = 1) => (value > 0 ? '+' : '') + number(value, decimals);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -147,6 +151,7 @@ function weightSwitch() {
 }
 
 function friendSummary(person) {
+  if (person.start_pending) return '<small>Inväntar startvikt</small>';
   const point = person.series.weight_kg.findLast(item => !playbackDate || item.date <= playbackDate);
   if (!point) return '<small>Ansluter ' + esc(formatDay(person.joined_on)) + '</small>';
   const percent = weightRemaining(point.value, person.start_kg, person.target_kg);
@@ -157,10 +162,22 @@ function friendSummary(person) {
     '</small><small>' + esc(signed(change) + ' kg sedan start') + '</small>';
 }
 
+function startWeighinCard() {
+  if (!group.own.start_pending || groupOver()) return '';
+  const date = formatStartDay(group.challenge.started_on);
+  const waiting = home.today < group.challenge.started_on;
+  return '<section class="card group-card"><div class="section-head"><div><h2>Startinvägning</h2>' +
+    '<p class="muted">' + (waiting ? 'På ' + esc(date) + ' väger du dig och registrerar din officiella startvikt här.' :
+      'Registrera vikten du hade ' + esc(date) + '. Den blir startpunkten för din utmaning.') + '</p></div>' +
+    (waiting ? '' : action('log', 'Registrera startvikt', 'primary', 'log')) + '</div></section>';
+}
+
 function groupView() {
   const finish = groupOver();
   const endDate = monthDay.format(new Date(group.challenge.ends_on + 'T12:00:00Z'));
-  const description = finish ? 'Utmaningen är avslutad.' : 'Följ gänget fram till ' + endDate + '.';
+  const description = finish ? 'Utmaningen är avslutad.' : group.challenge.require_start_weighin
+    ? 'Gemensam start ' + formatStartDay(group.challenge.started_on) + ' · slut ' + endDate + '.'
+    : 'Följ gänget fram till ' + endDate + '.';
   const datePill = '<span class="date-pill">' + icon('calendar') + esc(finish ? 'Avslutad' : 'Slut ' + endDate) + '</span>';
   const first = pageHeading(group.challenge.title, description, datePill + action('invite', 'Bjud in', 'quiet', 'share'));
   const hero = '<section class="card group-card" aria-labelledby="team-caption"><div class="group-top"><div>' +
@@ -188,17 +205,19 @@ function groupView() {
     '<div class="series-toolbar"><div class="legend" id="legend"></div><div id="weight-switch"></div></div>' +
     '<div class="graph-wrap" id="friends-chart"></div><div class="chart-note" id="friends-tip"></div>' +
     '<div class="play-controls" id="group-controls"></div></section>';
-  return first + hero + '<div class="graph-grid">' + charts + friends + '</div>';
+  return first + startWeighinCard() + hero + '<div class="graph-grid">' + charts + friends + '</div>';
 }
 
 function latestOwn(key) {
   const row = group.own.entries.findLast(entry => entry[key] !== null);
   if (row) return { value: row[key], date: row.date };
-  return key === 'weight' ? { value: group.own.start_kg, date: group.own.joined_on } : null;
+  return key === 'weight' ? { value: group.own.start_kg, date: group.own.start_on ?? group.own.joined_on } : null;
 }
 
 function profileView() {
   const own = group.own;
+  if (own.start_pending) return pageHeading('Min sida', 'Här följer du ditt eget mål.') +
+    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard());
   const current = latestOwn('weight');
   const percent = weightRemaining(current.value, own.start_kg, own.target_kg);
   const latestFat = latestOwn('fat');
@@ -456,7 +475,9 @@ function updateGroupCharts() {
   graph(document.querySelector('#friends-chart'), {
     ...range, cutoff: playbackDate, focusDate: playbackDate, selected: highlight, min: selectedGoal, max: percentWeight ? 100 : undefined,
     forceRange: percentWeight, goal: selectedGoal, series, label: selectedMetric.label + ' för kompisarna', pointLabel,
-    empty: 'Här visas linjerna när någon har loggat ' + selectedMetric.label.toLocaleLowerCase('sv-SE') + '.',
+    empty: groupMetric === 'weight' && group.challenge.require_start_weighin
+      ? 'Kurvorna visas när kompisarna har bekräftat sin startvikt.'
+      : 'Här visas linjerna när någon har loggat ' + selectedMetric.label.toLocaleLowerCase('sv-SE') + '.',
     yLabel: value => absoluteWeight ? number(value, Math.abs(value % 1) > .001 ? 1 : 0) :
       percentWeight ? number(value) + '%' : signed(value, Math.abs(value) < 10 ? 1 : 0),
     pick: point => {
@@ -464,15 +485,20 @@ function updateGroupCharts() {
         esc(point.series.name) + '</strong> ' + esc(pointLabel(point)) + ' · ' + esc(formatDay(point.date)) + '</span>';
     },
   });
-  controls(document.querySelector('#group-controls'), playbackDate, 'group', range);
+  const playbackControls = document.querySelector('#group-controls');
+  if (playbackControls) {
+    playbackControls.hidden = home.today < group.challenge.started_on || series.length === 0;
+    if (!playbackControls.hidden) controls(playbackControls, playbackDate, 'group', range);
+  }
 }
 
 function updateOwnChart() {
   if (view !== 'profile' || !group) return;
   const path = group.own.entries.filter(entry => entry[ownMetric] !== null)
     .map(entry => ({ date: entry.date, value: entry[ownMetric] }));
-  if (ownMetric === 'weight') path.unshift({ date: group.own.joined_on, value: group.own.start_kg });
-  const range = { ...chartRange(), base: group.own.joined_on };
+  const ownStart = group.own.start_on ?? group.own.joined_on;
+  if (ownMetric === 'weight' && !group.own.start_pending) path.unshift({ date: ownStart, value: group.own.start_kg });
+  const range = { ...chartRange(), base: ownStart };
   const measure = metrics[ownMetric];
   const tip = document.querySelector('#own-tip');
   if (tip) tip.textContent = ownMetric === 'weight' ? 'Mållinjen visar din låsta målvikt.' : '';
@@ -507,7 +533,7 @@ function stopPlayback() {
 function play(type) {
   stopPlayback();
   const range = chartRange();
-  if (type === 'own') range.base = group.own.joined_on;
+  if (type === 'own') range.base = group.own.start_on ?? group.own.joined_on;
   const min = dateNumber(range.base), end = dateNumber(range.end);
   const cursor = type === 'group' ? playbackDate : ownPlaybackDate;
   let day = cursor && cursor < range.end ? dateNumber(cursor) : min;
@@ -526,7 +552,7 @@ function play(type) {
   showPlayback(type, dateAt(day));
 }
 
-function formattedValue(value) { return value === null || value === undefined ? '' : number(value, 1); }
+function formattedValue(value) { return value === null || value === undefined || value === '' ? '' : number(value, 1); }
 
 function field(name, label, value = '', required = false, hint = '') {
   return '<label>' + esc(label) + '<input name="' + name + '" inputmode="decimal" maxlength="6" placeholder="0,0" value="' +
@@ -537,6 +563,31 @@ function formMarkup(name, body, text) {
   return '<form class="form-grid" data-form="' + name + '">' + body +
     '<p class="form-error" role="alert" hidden></p><div class="form-actions"><button type="submit" class="btn primary">' +
     esc(text) + '</button>' + action('close', 'Stäng', 'quiet') + '</div></form>';
+}
+
+async function syncInviteSchedule(form) {
+  if (api.demo) return null;
+  const inviteId = form.elements.challenge_id?.value ?? '';
+  const code = form.elements.invite_code.value.trim();
+  const challengeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(inviteId) ? inviteId : null;
+  const inviteCode = /^[a-f0-9]{16}$/i.test(compactCode(code)) ? code : null;
+  const schedule = challengeId || inviteCode
+    ? await api.inviteSchedule(challengeId, challengeId ? null : inviteCode).catch(() => null) : null;
+  if (!form.isConnected || form.elements.invite_code.value.trim() !== code) return null;
+  const note = form.querySelector('[data-invite-schedule]');
+  const fieldset = form.querySelector('[data-invite-fields]');
+  const submit = form.querySelector('[type=submit]');
+  const blocked = !!schedule?.start_on && schedule.today < schedule.start_on;
+  form.elements.start_measured_on.value = schedule?.start_on ?? '';
+  note.hidden = !schedule?.start_on;
+  note.textContent = schedule?.start_on ? (blocked
+    ? 'Anmälan öppnar ' + formatStartDay(schedule.start_on) + '. Väg dig den dagen.'
+    : 'Ange din vikt från ' + formatStartDay(schedule.start_on) + ' som startvikt.') : '';
+  fieldset.hidden = blocked;
+  fieldset.disabled = blocked;
+  form.dataset.inviteBlocked = String(blocked);
+  submit.disabled = blocked || form.dataset.submitting === 'true';
+  return schedule;
 }
 
 function showLogin(kind) {
@@ -552,23 +603,42 @@ function showLogin(kind) {
       '<label>Din återställningskod<input name="code" maxlength="80" autocomplete="off" spellcheck="false" required></label>', 'Återställ'));
     return;
   }
+  const isJoin = kind === 'join';
   showDialog(kind === 'create' ? 'Skapa en utmaning' : 'Gå med i utmaningen', formMarkup(kind, name +
     (kind === 'create' ? '<label>Utmaningens namn<input name="title" maxlength="48" value="Gubbtrim" required></label>' + ending :
       '<label>Inbjudningslösenord<input name="invite_code" maxlength="40" autocapitalize="characters" spellcheck="false" required></label>' +
       (inviteId ? '<input type="hidden" name="challenge_id" value="' + esc(inviteId) + '">' : '')) +
+    (isJoin ? '<input type="hidden" name="start_measured_on"><p class="muted" data-invite-schedule hidden></p><fieldset data-invite-fields class="form-grid">' : '') +
     '<div class="form-pair">' + field('start_kg', 'Startvikt i kg', '', true) + field('target_kg', 'Målvikt i kg', '', true) + '</div>' +
     '<p class="muted">Dina vikter, ditt mål och din viktförändring i kg och procent syns för kompisarna i utmaningen.</p>' + weighTip +
-    '<label class="check-label"><input type="checkbox" required>Jag har kontrollerat att startvikten och målvikten stämmer. De låses när jag bekräftar.</label>',
+    '<label class="check-label"><input type="checkbox" required>Jag har kontrollerat att startvikten och målvikten stämmer. De låses när jag bekräftar.</label>' +
+    (isJoin ? '</fieldset>' : ''),
     kind === 'create' ? 'Skapa och lås mitt mål' : 'Gå med och lås mitt mål'));
+  if (isJoin && inviteId) syncInviteSchedule(dialog.querySelector('form'));
 }
 
 const weighTip = '<details class="weigh-tip"><summary>Tips för invägning</summary><p>Väg dig gärna på morgonen, efter att du vaknat och helst efter toalettbesöket. Försök väga dig vid ungefär samma tid och under liknande förutsättningar varje gång. Ställ vågen direkt på ett hårt, plant golv. En matta kan påverka vad vågen visar.</p></details>';
 
 function showLog(date) {
   if (!group || !home.profile) return showLogin('join');
+  home.today = todayInSweden();
   if (groupOver()) {
     toast('Utmaningen är avslutad. Du hittar dina resultat på Min sida.');
     return;
+  }
+  if (group.own.start_pending) {
+    const startDay = formatStartDay(group.challenge.started_on);
+    if (home.today < group.challenge.started_on) {
+      toast('Startinvägningen öppnar ' + startDay + '.');
+      return;
+    }
+    return showDialog('Registrera startvikten', formMarkup('start_weighin',
+      '<p class="muted">Ange vad du vägde ' + esc(startDay) + '. Din startvikt låses när du sparar.</p>' +
+      field('start_kg', 'Vikt från startdagen i kg', '', true) +
+      '<p class="muted" data-current-target>Din målvikt är ' + esc(number(group.own.target_kg, 1)) + ' kg.</p>' +
+      '<div data-new-target hidden>' + field('target_kg', 'Ny målvikt i kg', '', false, 'Din tidigare målvikt ligger vid eller över startvikten. Välj en lägre målvikt.') + '</div>' +
+      weighTip + '<label class="check-label"><input type="checkbox" required>Det här är min vikt från startdagen.</label>',
+      'Spara och lås startvikten'));
   }
   const lastDay = home.today < group.challenge.ends_on ? home.today : group.challenge.ends_on;
   const day = date ?? lastDay;
@@ -595,6 +665,7 @@ function inviteText() {
   return 'Häng med i ' + challenge.title + ' på Gubbtrim! 👊\n' +
     'Gå med här ' + inviteLink() + '\n' +
     'Inbjudningslösenord ' + challenge.invite_code + '\n' +
+    (challenge.require_start_weighin ? 'Startinvägning ' + formatStartDay(challenge.started_on) + '. Ange vikten från den dagen.\n' : '') +
     'Vi kör till och med ' + formatDay(challenge.ends_on, true) + '.';
 }
 
@@ -857,6 +928,12 @@ async function handleForm(form) {
     await bootstrap();
     return;
   }
+  if (kind === 'join') {
+    const schedule = await syncInviteSchedule(form);
+    if (schedule?.start_on && schedule.today < schedule.start_on) {
+      throw new Error('Anmälan öppnar ' + formatStartDay(schedule.start_on) + '.');
+    }
+  }
   const values = new FormData(form);
   if (kind === 'create' || kind === 'join') {
     const payload = {
@@ -865,6 +942,7 @@ async function handleForm(form) {
       ends_on: values.get('ends_on'),
       invite_code: values.get('invite_code'),
       challenge_id: values.get('challenge_id'),
+      start_measured_on: values.get('start_measured_on'),
       start_kg: decimal(values, 'start_kg', 20, 500),
       target_kg: decimal(values, 'target_kg', 20, 500),
     };
@@ -893,6 +971,18 @@ async function handleForm(form) {
     dialog.close();
     await bootstrap(group.challenge.id);
     toast('Slutdatum sparat.');
+    return;
+  }
+  if (kind === 'start_weighin') {
+    const id = group.challenge.id;
+    await api.call(kind, { challenge_id: id, start_kg: decimal(values, 'start_kg', 20, 500),
+      target_kg: values.get('target_kg') ? decimal(values, 'target_kg', 20, 500) : null });
+    dialog.close();
+    view = 'profile';
+    ownMetric = 'weight';
+    ownPlaybackDate = null;
+    await loadGroup(id);
+    toast('Din startvikt är sparad och låst.');
     return;
   }
   if (kind === 'entry') {
@@ -933,7 +1023,8 @@ const actions = {
   'copy-invite': () => copyText(inviteText()),
   'copy-recovery': () => copyText(document.querySelector('#recovery-code')?.textContent ?? ''),
   'end-date': () => showDialog('Ändra slutdatum', formMarkup('end_date', '<label>Slutdatum<input type="date" name="ends_on" min="' +
-    home.today + '" value="' + group.challenge.ends_on + '" required></label><p class="muted">Hela slutdagen räknas för alla deltagare.</p>', 'Spara slutdatum')),
+    (home.today < group.challenge.started_on ? group.challenge.started_on : home.today) +
+    '" value="' + group.challenge.ends_on + '" required></label><p class="muted">Hela slutdagen räknas för alla deltagare.</p>', 'Spara slutdatum')),
   recovery: () => showDialog('Skapa en ny kod', formMarkup('recovery',
     '<p>Den nya koden ersätter din tidigare återställningskod. Spara den nya koden på ett säkert ställe.</p>', 'Skapa kod')),
   signout: () => showDialog('Logga ut', formMarkup('logout',
@@ -1038,15 +1129,29 @@ document.addEventListener('submit', event => {
   const message = form.querySelector('.form-error');
   if (submit.disabled) return;
   submit.disabled = true;
+  form.dataset.submitting = 'true';
   message.hidden = true;
   handleForm(form).catch(error => {
     if (form.isConnected) {
       message.hidden = false;
       message.textContent = error.message || 'Något gick fel.';
     } else toast(error.message || 'Något gick fel.', true);
-  }).finally(() => { submit.disabled = false; });
+  }).finally(() => {
+    delete form.dataset.submitting;
+    submit.disabled = form.dataset.inviteBlocked === 'true';
+  });
 });
 document.addEventListener('input', event => {
+  const form = event.target.form;
+  if (event.target.name === 'start_kg' && form?.dataset.form === 'start_weighin') {
+    let weighin;
+    try { weighin = decimal(new FormData(form), 'start_kg', 20, 500); } catch { weighin = null; }
+    const needsNewTarget = weighin !== null && weighin <= group.own.target_kg;
+    form.querySelector('[data-new-target]').hidden = !needsNewTarget;
+    form.querySelector('[data-current-target]').hidden = needsNewTarget;
+    form.elements.target_kg.disabled = !needsNewTarget;
+    form.elements.target_kg.required = needsNewTarget;
+  }
   const type = event.target.dataset.seek;
   if (type) {
     stopPlayback();
@@ -1056,6 +1161,9 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('change', async event => {
+  if (event.target.name === 'invite_code' && event.target.form?.dataset.form === 'join') {
+    syncInviteSchedule(event.target.form);
+  }
   if (event.target.id === 'chat-photo' && event.target.files[0]) {
     const form = event.target.closest('form');
     const error = form.querySelector('.form-error');
@@ -1088,10 +1196,11 @@ async function tick() {
       await refreshChat();
     } else if (view === 'group' && !playbackDate && !groupFocusDate) {
       const now = todayInSweden();
+      const dateChanged = now !== home.today;
       home.today = now;
       const updated = await api.call('group', { challenge_id: group.challenge.id });
       if (view === 'group' && !dialog.open && updated.challenge.id === group.challenge.id &&
-        JSON.stringify(updated) !== JSON.stringify(group)) {
+        (dateChanged || JSON.stringify(updated) !== JSON.stringify(group))) {
         group = updated;
         render();
       }
