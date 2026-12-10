@@ -202,10 +202,18 @@ class SupabaseGubbtrim {
   }
 
   async call(action, payload = {}) {
-    const session = await this.ensureSession(['create', 'join', 'restore'].includes(action));
+    const session = await this.ensureSession(['register', 'create', 'join', 'restore'].includes(action));
     if (!session && action === 'home') return { today: todayInSweden(), profile: null, challenges: [] };
     if (!session) throw new Error('Logga in igen.');
     return this.request('/rest/v1/rpc/gubbtrim_api', {
+      method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload },
+    });
+  }
+
+  async personal(action, payload = {}) {
+    const session = await this.ensureSession();
+    if (!session) throw new Error('Logga in igen.');
+    return this.request('/rest/v1/rpc/gubbtrim_personal', {
       method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload },
     });
   }
@@ -315,17 +323,12 @@ function seedDemo() {
 }
 
 function demoSeries(member) {
-  const firstFat = member.entries.find(entry => entry.fat !== null)?.fat;
-  const firstMuscle = member.entries.find(entry => entry.muscle !== null)?.muscle;
   return {
     weight: [{ date: member.joined_on, value: 100 }, ...member.entries.filter(entry => entry.weight !== null)
       .map(entry => ({ date: entry.date, value: weightRemaining(entry.weight, member.start_kg, member.target_kg) }))],
     weight_kg: [{ date: member.joined_on, value: member.start_kg }, ...member.entries.filter(entry => entry.weight !== null)
       .map(entry => ({ date: entry.date, value: entry.weight }))],
-    fat: member.entries.filter(entry => entry.fat !== null)
-      .map(entry => ({ date: entry.date, value: oneDecimal(entry.fat - firstFat) })),
-    muscle: member.entries.filter(entry => entry.muscle !== null)
-      .map(entry => ({ date: entry.date, value: oneDecimal(entry.muscle - firstMuscle) })),
+
   };
 }
 
@@ -371,9 +374,17 @@ class DemoGubbtrim {
     const visible = () => store.groups.filter(group => group.members.some(member => member.id === profile?.id));
     const save = () => writeJson(demoDatabaseKey, store);
     if (action === 'home') return {
-      today, profile: profile ? { id: profile.id, name: profile.name } : null,
+      today, profile: profile ? { id: profile.id, name: profile.name, guide_seen: profile.guide_seen } : null,
       challenges: visible().map(({ id, title, ends_on }) => ({ id, title, ends_on })).reverse(),
     };
+    if (action === 'register') {
+      if (profile) return {};
+      profile = { id: randomId(), name: payload.name, recovery: randomHex(16) };
+      store.profiles.push(profile);
+      save();
+      writeJson(demoSessionKey, profile.id);
+      return { recovery_code: profile.recovery };
+    }
     if (action === 'restore') {
       profile = store.profiles.find(item => item.recovery === compactCode(payload.code));
       if (!profile) throw new Error('Återställningskoden hittades inte i den här demon.');
@@ -463,6 +474,35 @@ class DemoGubbtrim {
       if (payload.active) message.reactions.push(profile.id);
     }
     save();
+    return { ok: true };
+  }
+
+  async personal(action, payload = {}) {
+    const store = this.read();
+    const profile = store.profiles.find(item => item.id === savedJson(demoSessionKey, null));
+    if (!profile) throw new Error('Logga in igen.');
+    profile.measurements ??= [];
+    profile.privatePhotos ??= [];
+    if (action === 'read') return {
+      measurements: profile.measurements, photo_key: profile.photoKey ?? null,
+      photos: profile.privatePhotos.map(({ id, date, angle }) => ({ id, date, angle }))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    };
+    if (action === 'guide_seen') profile.guide_seen = true;
+    if (action === 'measure') {
+      let row = profile.measurements.find(item => item.date === payload.date);
+      if (!row) {
+        row = { date: payload.date, chest: null, waist: null, hip: null };
+        profile.measurements.push(row);
+        profile.measurements.sort((a, b) => a.date.localeCompare(b.date));
+      }
+      for (const name of ['chest', 'waist', 'hip']) if (payload[name] !== null) row[name] = payload[name];
+    }
+    if (action === 'set_photo_key') profile.photoKey = payload;
+    if (action === 'save_photo') profile.privatePhotos.push(payload);
+    if (action === 'get_photo') return profile.privatePhotos.find(photo => photo.id === payload.id);
+    if (action === 'delete_photo') profile.privatePhotos = profile.privatePhotos.filter(photo => photo.id !== payload.id);
+    writeJson(demoDatabaseKey, store);
     return { ok: true };
   }
 

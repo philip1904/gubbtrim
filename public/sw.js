@@ -1,5 +1,5 @@
-const cacheName = 'gubbtrim-shell-v3';
-const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './app.js',
+const cacheName = 'gubbtrim-shell-v4';
+const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './app.js',
   './manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png',
   './assets/icon-192.png', './assets/icon-512.png'];
 const shellUrls = new Set(shell.map(path => new URL(path, self.registration.scope).href));

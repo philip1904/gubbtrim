@@ -5,9 +5,25 @@ const notice = document.querySelector('#notice');
 const colors = ['#63e5c0', '#78bbff', '#c7a7ff', '#ff9b86', '#f4b8db', '#b3df78', '#ffd462', '#62d9fb'];
 const dashStyles = ['', '8 3', '3 3', '12 4 3 4'];
 const metrics = {
-  weight: { label: 'Vikt', groupUnit: '% kvar', unit: 'kg', tip: 'Kvar till varje persons eget mål' },
-  fat: { label: 'Fettprocent', groupUnit: 'procentenheter', unit: '%', tip: 'Förändring sedan första mätningen, i procentenheter' },
-  muscle: { label: 'Muskelmassa', groupUnit: 'kg', unit: 'kg', tip: 'Förändring sedan första mätningen, i kg' },
+  weight: { label: 'Vikt', unit: 'kg' },
+  fat: { label: 'Fettprocent', unit: '%' },
+  muscle: { label: 'Muskelmassa', unit: 'kg' },
+};
+
+const workoutGuides = {
+  leg_raises: ['Sitt med benen framför dig och ett lågt föremål på golvet. Lyft båda benen tillsammans över föremålet och sänk dem på andra sidan. Varje passage räknas som en repetition.', 'e7AbGb_LBO4'],
+  situps: ['Ligg på rygg med böjda knän och fötterna i golvet. Lyft överkroppen tills du sitter upp och sänk dig kontrollerat tillbaka.', 'uify6fA1hfw'],
+  v_ups: ['Ligg på rygg med raka ben och armarna över huvudet. Lyft överkroppen och benen samtidigt, sträck händerna mot fötterna och sänk dig tillbaka.', 'Mk4zCq9b6hU'],
+  air_squats: ['Stå ungefär axelbrett. Böj höfter och knän som om du ska sätta dig på en stol. Håll hälarna i golvet och res dig upp igen.', 'rMvwVtlqjTE'],
+  lunges: ['Ta ett steg framåt, böj båda knäna och sänk det bakre knät mot golvet. Tryck dig tillbaka till stående och byt ben. Gör 15 per ben.', 'N_53uQxukcc'],
+  complex: ['Gör ett utfall framåt med höger ben, ett med vänster och sedan en air squat. De tre rörelserna tillsammans räknas som en repetition.', 'cNDt-5H8tnc'],
+  pushups: ['Sätt händerna lite bredare än axlarna. Håll kroppen rak, sänk bröstet mot golvet och pressa dig upp igen.', '_l3ySVKYVJ8'],
+  dips: ['Sätt händerna på kanten av en stadig bänk, med fötterna i golvet och rumpan precis framför kanten. Böj armbågarna så att kroppen sjunker och pressa dig upp igen.', '7TPMgerGbXI'],
+  pike_pushups: ['Sätt händer och fötter i golvet och lyft höften så kroppen bildar ett uppochnervänt V. Böj armbågarna och sänk huvudet mot golvet strax framför händerna. Pressa upp igen.', '89-8waE2XKI'],
+  burpees: ['Sätt händerna i golvet, för bak fötterna och sänk bröstet mot golvet. För fram fötterna igen, res dig och avsluta med ett litet hopp.', 'SxDmxON_pZk'],
+  wall_sit: ['Luta ryggen mot en vägg och glid ner som om du sitter på en stol. Håll fötterna i golvet och stanna i positionen i en minut.', '6Li55TURhVg'],
+  split_squats: ['Lägg upp ena foten bakom dig på en stadig bänk. Böj det främre benet och sänk det bakre knät mot golvet. Pressa dig upp med främre benet. Gör 15 per ben.', '4bdeeaX78bs'],
+  plank: ['Stöd dig på underarmarna och tårna, med armbågarna under axlarna. Håll kroppen rak från axlar till hälar i två minuter.', '3QZlgJ40LfU'],
 };
 const sv0 = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 });
 const sv1 = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -32,7 +48,6 @@ let group = null;
 let view = 'group';
 let unit = 'kg';
 let groupWeightUnit = 'percent';
-let groupMetric = 'weight';
 let ownMetric = 'weight';
 let highlight = '';
 let playbackDate = null;
@@ -83,9 +98,12 @@ function toast(message, bad = false) {
 }
 
 function showDialog(title, body) {
+  delete dialog.dataset.requiredGuide;
+  clearPrivatePhotoPreview();
   dialog.innerHTML = '<div class="dialog-head"><h2 id="modal-title">' + esc(title) + '</h2>' +
     iconAction('close', 'Stäng', 'close') + '</div>' + body;
   if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
 }
 
 function brand(extra = '') {
@@ -135,7 +153,11 @@ function render() {
     '</div></main><nav class="mobile-nav" aria-label="Appmeny">' + nav() + '</nav></div>';
   renderWorkout();
   if (view === 'group') updateGroupCharts();
-  if (view === 'profile') updateOwnChart();
+  if (view === 'profile') {
+    updateOwnChart();
+    renderPersonal();
+    if (!personalState && !personalError) void refreshPersonal();
+  }
   if (view === 'chat') {
     refreshChat({ force: true, scroll: true });
     renderAttachment();
@@ -205,18 +227,26 @@ function groupView() {
     }).join('') + '</div>' + (group.received.length ? '<p class="bump-news">👊 Från ' + esc(group.received.join(', ')) + ' idag</p>' : '') +
     '</section>';
   const charts = '<section class="card" aria-labelledby="friends-caption"><div class="section-head"><div><h2 id="friends-caption">Allas resor</h2>' +
-    '<p class="muted" id="friends-description"></p></div>' + metricTabs('group-metric', groupMetric) + '</div>' +
+    '<p class="muted" id="friends-description"></p></div></div>' +
     '<div class="series-toolbar"><div class="legend" id="legend"></div><div id="weight-switch"></div></div>' +
     '<div class="graph-wrap" id="friends-chart"></div><div class="chart-note" id="friends-tip"></div>' +
     '<div class="play-controls" id="group-controls"></div></section>';
   return first + startWeighinCard() + '<div class="workout-slot" id="workout-card"></div>' +
-    hero + '<div class="graph-grid">' + charts + friends + '</div>';
+    hero + '<div class="graph-grid">' + charts + friends + '</div><div class="workout-slot" id="workout-standings"></div>';
 }
 
 function renderWorkout() {
   const card = document.querySelector('#workout-card');
   const stars = document.querySelector('#workout-stars');
   const workout = workoutState;
+  const standings = document.querySelector('#workout-standings');
+  if (standings) standings.innerHTML = workout?.standings?.length
+    ? '<section class="card"><h2>Gruppens guldstjärnor</h2><ul class="stars-list">' + workout.standings.map(person =>
+      '<li>' + avatar(person.name, person.color) + '<div><strong>' + esc(person.name) + '</strong>' +
+      (person.status ? '<small>' + (person.status === 'complete' ? 'Klart idag' : 'Med i dagens pass') + '</small>' : '') +
+      '</div><span class="star-total" aria-label="' + person.stars + ' guldstjärnor"><span aria-hidden="true">★</span> ' +
+      number(person.stars) + '</span></li>').join('') + '</ul></section>'
+    : '';
   if (stars) stars.innerHTML = workout?.enabled
     ? '<section class="card workout-stars"><span class="workout-star" aria-hidden="true">★</span><div>' +
       '<h2>Guldstjärnor</h2><p>' + number(workout.stars) +
@@ -244,11 +274,17 @@ function renderWorkout() {
     contents = completed
       ? '<p class="workout-result"><span aria-hidden="true">★</span> Klart! Du fick en guldstjärna.</p>'
       : '<p class="muted">' + movements.filter(done).length + ' av 5 klara</p>';
-    contents += '<div class="workout-movements">' + movements.map(movement =>
-      '<label class="workout-movement"><input type="checkbox" data-workout-movement="' + esc(movement.id) +
-      '"' + (done(movement) ? ' checked' : '') + (completed ? ' disabled' : '') + '><span><strong>' +
-      esc(movement.title) + '</strong>' + (movement.hint ? '<small>' + esc(movement.hint) + '</small>' : '') +
-      '</span><span class="workout-dose">' + esc(movement.amount) + '</span></label>').join('') + '</div>';
+    const openGuides = new Set([...card.querySelectorAll('details[open]')].map(guide => guide.dataset.guide));
+    contents += '<div class="workout-movements">' + movements.map(movement => {
+      const guide = workoutGuides[movement.exercise];
+      return '<div class="workout-item"><label class="workout-movement"><input type="checkbox" data-workout-movement="' +
+        esc(movement.id) + '"' + (done(movement) ? ' checked' : '') + (completed ? ' disabled' : '') + '><span><strong>' +
+        esc(movement.title) + '</strong></span><span class="workout-dose">' + esc(movement.amount) + '</span></label>' +
+        (guide ? '<details class="movement-guide" data-guide="' + esc(movement.exercise) + '"' +
+          (openGuides.has(movement.exercise) ? ' open' : '') + '><summary>Så gör du</summary><p>' + esc(guide[0]) +
+          '</p><a href="https://www.youtube.com/watch?v=' + esc(guide[1]) +
+          '" target="_blank" rel="noopener noreferrer">Visa video på YouTube ↗</a></details>' : '') + '</div>';
+    }).join('') + '</div>';
   }
   card.innerHTML = '<section class="card workout-panel" aria-labelledby="workout-title">' + heading + contents + '</section>';
 }
@@ -300,8 +336,9 @@ function latestOwn(key) {
 function profileView() {
   const own = group.own;
   const workoutStars = '<div class="workout-slot" id="workout-stars"></div>';
+  const personal = '<div id="personal-section"></div>';
   if (own.start_pending) return pageHeading('Min sida', 'Här följer du ditt eget mål.') +
-    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard()) + workoutStars;
+    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard()) + workoutStars + personal;
   const current = latestOwn('weight');
   const percent = weightRemaining(current.value, own.start_kg, own.target_kg);
   const latestFat = latestOwn('fat');
@@ -315,8 +352,8 @@ function profileView() {
     ['Senaste vikt', number(current.value, 1) + ' kg', formatDay(current.date)],
     ['Förändring sedan start', signed(current.value - own.start_kg) + ' kg'],
     ['Kvar till viktmålet', percent ? number(percent) + ' %' : 'Mål nått'],
-    ...(latestFat ? [['Fettprocent', number(latestFat.value, 1) + ' %', formatDay(latestFat.date)]] : []),
-    ...(latestMuscle ? [['Muskelmassa', number(latestMuscle.value, 1) + ' kg', formatDay(latestMuscle.date)]] : []),
+    ...(latestFat ? [['Fettprocent · Bara du', number(latestFat.value, 1) + ' %', formatDay(latestFat.date)]] : []),
+    ...(latestMuscle ? [['Muskelmassa · Bara du', number(latestMuscle.value, 1) + ' kg', formatDay(latestMuscle.date)]] : []),
   ].map(([label, value, note]) => '<div class="metric"><small>' + esc(label) + '</small><strong>' + esc(value) +
     '</strong>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</div>').join('');
   const graphHeading = '<div class="section-head"><div><h2>Din utveckling</h2><p class="muted">Dina exakta mätvärden</p></div>' +
@@ -333,7 +370,7 @@ function profileView() {
     '<section class="card ' + (completed ? 'final-card' : '') + '"><div class="section-head"><div><h2>' + caption +
     '</h2><p class="muted">' + esc(subtitle) + '</p></div></div><div class="metric-grid">' + metricsHtml +
     '</div></section><section class="card">' + graphHeading +
-    '<div class="graph-wrap" id="own-chart"></div><div class="chart-note" id="own-tip"></div><div class="play-controls" id="own-controls"></div></section>' +
+    '<div class="graph-wrap" id="own-chart"></div><div class="chart-note" id="own-tip"></div><div class="play-controls" id="own-controls"></div></section>' + personal +
     '<section class="card"><h2>Historik</h2><div class="history">' + (history || '<p class="muted">Dina registreringar visas här.</p>') + '</div></section>';
 }
 
@@ -521,19 +558,16 @@ function updateGroupCharts() {
     pick: point => { groupFocusDate = point.date; updateTeamStats(point.snapshot); },
   });
 
-  const selectedMetric = metrics[groupMetric];
-  const absoluteWeight = groupMetric === 'weight' && groupWeightUnit === 'kg';
-  const percentWeight = groupMetric === 'weight' && groupWeightUnit === 'percent';
-  const seriesKey = absoluteWeight ? 'weight_kg' : groupMetric;
+  const absoluteWeight = groupWeightUnit === 'kg';
+  const seriesKey = absoluteWeight ? 'weight_kg' : 'weight';
   const changePicker = document.querySelector('#weight-switch');
   if (changePicker) {
-    if (groupMetric !== 'weight') changePicker.innerHTML = '';
-    else if (!changePicker.querySelector('button')) changePicker.innerHTML = weightSwitch();
+    if (!changePicker.querySelector('button')) changePicker.innerHTML = weightSwitch();
     else for (const toggle of changePicker.querySelectorAll('button'))
       toggle.setAttribute('aria-pressed', String(toggle.dataset.weightUnit === groupWeightUnit));
   }
   const description = document.querySelector('#friends-description');
-  if (description) description.textContent = absoluteWeight ? 'Alla registrerade vikter i kg' : selectedMetric.tip;
+  if (description) description.textContent = absoluteWeight ? 'Alla registrerade vikter i kg' : 'Kvar till varje persons eget mål';
   for (const person of group.members) {
     const summary = [...app.querySelectorAll('[data-person-summary]')].find(item => item.dataset.personSummary === person.id);
     if (summary) summary.innerHTML = friendSummary(person);
@@ -548,22 +582,16 @@ function updateGroupCharts() {
     '"><span class="dot"></span>' + esc(line.name) + '</button>').join('');
   const tip = document.querySelector('#friends-tip');
   const selectedGoal = absoluteWeight ? group.members.find(person => person.id === highlight)?.target_kg : 0;
-  if (tip) {
-    if (percentWeight) tip.textContent = '0 % kvar betyder att målet är nått.';
-    else if (absoluteWeight) tip.textContent = selectedGoal === undefined ? 'Tryck på en kompis för att visa personens mållinje.' :
+  if (tip) tip.textContent = !absoluteWeight ? '0 % kvar betyder att målet är nått.' :
+    selectedGoal === undefined ? 'Tryck på en kompis för att visa personens mållinje.' :
       'Gul linje visar målet vid ' + number(selectedGoal, 1) + ' kg.';
-    else tip.textContent = selectedMetric.tip + '.';
-  }
-  const pointLabel = point => absoluteWeight ? number(point.value, 1) + ' kg' :
-    (percentWeight ? number(point.value) : signed(point.value)) + ' ' + selectedMetric.groupUnit;
+  const pointLabel = point => absoluteWeight ? number(point.value, 1) + ' kg' : number(point.value) + ' % kvar';
   graph(document.querySelector('#friends-chart'), {
-    ...range, cutoff: playbackDate, focusDate: playbackDate, selected: highlight, min: selectedGoal, max: percentWeight ? 100 : undefined,
-    forceRange: percentWeight, goal: selectedGoal, series, label: selectedMetric.label + ' för kompisarna', pointLabel,
-    empty: groupMetric === 'weight' && group.challenge.require_start_weighin
-      ? 'Kurvorna visas när kompisarna har bekräftat sin startvikt.'
-      : 'Här visas linjerna när någon har loggat ' + selectedMetric.label.toLocaleLowerCase('sv-SE') + '.',
-    yLabel: value => absoluteWeight ? number(value, Math.abs(value % 1) > .001 ? 1 : 0) :
-      percentWeight ? number(value) + '%' : signed(value, Math.abs(value) < 10 ? 1 : 0),
+    ...range, cutoff: playbackDate, focusDate: playbackDate, selected: highlight, min: selectedGoal, max: absoluteWeight ? undefined : 100,
+    forceRange: !absoluteWeight, goal: selectedGoal, series, label: 'Vikt för kompisarna', pointLabel,
+    empty: group.challenge.require_start_weighin ? 'Kurvorna visas när kompisarna har bekräftat sin startvikt.' :
+      'Här visas linjerna när någon har loggat vikt.',
+    yLabel: value => absoluteWeight ? number(value, Math.abs(value % 1) > .001 ? 1 : 0) : number(value) + '%',
     pick: point => {
       if (tip) tip.innerHTML = '<span class="point-tip" style="--tone:' + point.series.color + '"><span class="dot"></span><strong>' +
         esc(point.series.name) + '</strong> ' + esc(pointLabel(point)) + ' · ' + esc(formatDay(point.date)) + '</span>';
@@ -577,7 +605,7 @@ function updateGroupCharts() {
 }
 
 function updateOwnChart() {
-  if (view !== 'profile' || !group) return;
+  if (view !== 'profile' || !document.querySelector('#own-chart')) return;
   const path = group.own.entries.filter(entry => entry[ownMetric] !== null)
     .map(entry => ({ date: entry.date, value: entry[ownMetric] }));
   const ownStart = group.own.start_on ?? group.own.joined_on;
@@ -655,8 +683,8 @@ async function syncInviteSchedule(form) {
   const code = form.elements.invite_code.value.trim();
   const challengeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(inviteId) ? inviteId : null;
   const inviteCode = /^[a-f0-9]{16}$/i.test(compactCode(code)) ? code : null;
-  const schedule = challengeId || inviteCode
-    ? await api.inviteSchedule(challengeId, challengeId ? null : inviteCode).catch(() => null) : null;
+  const schedule = (challengeId && !code) || inviteCode
+    ? await api.inviteSchedule(challengeId, inviteCode).catch(() => null) : null;
   if (!form.isConnected || form.elements.invite_code.value.trim() !== code) return null;
   const note = form.querySelector('[data-invite-schedule]');
   const fieldset = form.querySelector('[data-invite-fields]');
@@ -674,13 +702,13 @@ async function syncInviteSchedule(form) {
   return schedule;
 }
 
-function showLogin(kind) {
-  const inviteId = new URL(location.href).searchParams.get('join');
+function showLogin(kind, draft = {}) {
+  const inviteId = draft.challenge_id ?? new URL(location.href).searchParams.get('join');
   const current = home.profile;
   const name = current ? '<p class="muted">Du är inloggad som ' + esc(current.name) + '.</p>' :
     '<label>Ditt namn<input name="name" maxlength="32" autocomplete="nickname" required></label>';
   const ending = '<label>Slutdatum<input type="date" name="ends_on" min="' + home.today + '" value="' +
-    defaultEnd(home.today) + '" required></label>';
+    esc(draft.ends_on || defaultEnd(home.today)) + '" required></label>';
   if (kind === 'restore') {
     showDialog('Återställ din profil', formMarkup('restore',
       '<p class="muted">Använd koden du fick när du anmälde dig eller skapade en ny kod under din profil.</p>' +
@@ -688,17 +716,19 @@ function showLogin(kind) {
     return;
   }
   const isJoin = kind === 'join';
-  showDialog(kind === 'create' ? 'Skapa en utmaning' : 'Gå med i utmaningen', formMarkup(kind, name +
-    (kind === 'create' ? '<label>Utmaningens namn<input name="title" maxlength="48" value="Gubbtrim" required></label>' + ending :
-      '<label>Inbjudningslösenord<input name="invite_code" maxlength="40" autocapitalize="characters" spellcheck="false" required></label>' +
-      (inviteId ? '<input type="hidden" name="challenge_id" value="' + esc(inviteId) + '">' : '')) +
-    (isJoin ? '<input type="hidden" name="start_measured_on"><p class="muted" data-invite-schedule hidden></p><fieldset data-invite-fields class="form-grid">' : '') +
-    '<div class="form-pair">' + field('start_kg', 'Startvikt i kg', '', true) + field('target_kg', 'Målvikt i kg', '', true) + '</div>' +
-    '<p class="muted">Dina vikter, ditt mål och din viktförändring i kg och procent syns för kompisarna i utmaningen.</p>' + weighTip +
-    '<label class="check-label"><input type="checkbox" required>Jag har kontrollerat att startvikten och målvikten stämmer. De låses när jag bekräftar.</label>' +
-    (isJoin ? '</fieldset>' : ''),
-    kind === 'create' ? 'Skapa och lås mitt mål' : 'Gå med och lås mitt mål'));
-  if (isJoin && inviteId) syncInviteSchedule(dialog.querySelector('form'));
+  const challengeFields = isJoin
+    ? '<label>Inbjudningslösenord<input name="invite_code" maxlength="40" autocapitalize="characters" spellcheck="false" value="' +
+      esc(draft.invite_code) + '" required></label>' + (inviteId ? '<input type="hidden" name="challenge_id" value="' + esc(inviteId) + '">' : '')
+    : '<label>Utmaningens namn<input name="title" maxlength="48" value="' + esc(draft.title || 'Gubbtrim') + '" required></label>' + ending;
+  const startFields = isJoin ? '<input type="hidden" name="start_measured_on"><p class="muted" data-invite-schedule hidden></p>' +
+    '<fieldset data-invite-fields class="form-grid">' : '';
+  const weights = current ? '<div class="form-pair">' + field('start_kg', 'Startvikt i kg', '', true, 'Syns för gruppen') +
+    field('target_kg', 'Målvikt i kg', '', true, 'Syns för gruppen') + '</div>' + weighTip +
+    '<label class="check-label"><input type="checkbox" required>Jag har kontrollerat att startvikten och målvikten stämmer. De låses när jag bekräftar.</label>' : '';
+  showDialog(!current ? 'Skapa din profil' : isJoin ? 'Gå med i utmaningen' : 'Skapa en utmaning',
+    formMarkup(kind, name + challengeFields + startFields + weights + (isJoin ? '</fieldset>' : ''),
+      !current ? 'Skapa profil' : isJoin ? 'Gå med och lås mitt mål' : 'Skapa och lås mitt mål'));
+  if (isJoin && (inviteId || draft.invite_code)) void syncInviteSchedule(dialog.querySelector('form'));
 }
 
 const weighTip = '<details class="weigh-tip"><summary>Tips för invägning</summary><p>Väg dig gärna på morgonen, efter att du vaknat och helst efter toalettbesöket. Försök väga dig vid ungefär samma tid och under liknande förutsättningar varje gång. Ställ vågen direkt på ett hårt, plant golv. En matta kan påverka vad vågen visar.</p></details>';
@@ -717,7 +747,7 @@ function showLog(date) {
       return;
     }
     return showDialog('Registrera startvikten', formMarkup('start_weighin',
-      '<p class="muted">Ange vad du vägde ' + esc(startDay) + '. Din startvikt låses när du sparar.</p>' +
+      '<p class="muted">Ange vad du vägde ' + esc(startDay) + '. Din startvikt syns för gruppen och låses när du sparar.</p>' +
       field('start_kg', 'Vikt från startdagen i kg', '', true) +
       '<p class="muted" data-current-target>Din målvikt är ' + esc(number(group.own.target_kg, 1)) + ' kg.</p>' +
       '<div data-new-target hidden>' + field('target_kg', 'Ny målvikt i kg', '', false, 'Din tidigare målvikt ligger vid eller över startvikten. Välj en lägre målvikt.') + '</div>' +
@@ -728,11 +758,11 @@ function showLog(date) {
   const day = date ?? lastDay;
   const entry = group.own.entries.find(item => item.date === day);
   showDialog(entry ? 'Rätta invägning' : 'Logga en invägning', formMarkup('entry',
-    '<p class="muted">Fyll i det du har mätt. Gruppen ser vikten i kg. Fettprocent och muskelmassa visas i gruppen som förändring från din första mätning.</p>' +
+    '<p class="muted">Fyll i det du har mätt. Gruppen ser vikten. Bara du ser din fettprocent och muskelmassa.</p>' +
     '<label>Mätdatum<input name="date" type="date" value="' + day + '" min="' + group.own.joined_on +
     '" max="' + lastDay + '" required></label>' +
     field('weight', 'Vikt i kg', entry?.weight) + weighTip +
-    '<div class="form-pair">' + field('fat', 'Fettprocent', entry?.fat) + field('muscle', 'Muskelmassa i kg', entry?.muscle) + '</div>',
+    '<div class="form-pair">' + field('fat', 'Fettprocent', entry?.fat, false, 'Bara du') + field('muscle', 'Muskelmassa i kg', entry?.muscle, false, 'Bara du') + '</div>',
     entry ? 'Spara ändringar' : 'Spara invägning'));
 }
 
@@ -782,7 +812,7 @@ function showMenu() {
     '<div class="form-actions">' + action('create', 'Skapa utmaning', '', 'log') + action('join', 'Gå med', 'quiet', 'group') +
     (owner && !groupOver() ? action('end-date', 'Ändra slutdatum', 'quiet', 'calendar') : '') + '</div>' +
     '<div class="form-actions">' + action('install', 'Installera appen', 'quiet', 'download') +
-    (home.profile ? action('recovery', 'Ny återställningskod', 'quiet') + action('signout', 'Logga ut', 'quiet') : '') +
+    action('guide', 'Så funkar Gubbtrim', 'quiet') + (home.profile ? action('recovery', 'Ny återställningskod', 'quiet') + action('signout', 'Logga ut', 'quiet') : '') +
     '</div></div>');
 }
 
@@ -798,7 +828,15 @@ async function copyText(value) {
     const copied = document.execCommand('copy');
     field.remove();
     if (copied) toast('Kopierat.');
-    else showDialog('Kopiera texten', '<textarea readonly rows="6">' + esc(value) + '</textarea>');
+    else if (dialog.dataset.requiredGuide) {
+      const code = dialog.querySelector('#recovery-code');
+      if (code) {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+      }
+    } else showDialog('Kopiera texten', '<textarea readonly rows="6">' + esc(value) + '</textarea>');
   }
 }
 
@@ -808,8 +846,7 @@ function install() {
     installPrompt = null;
     return;
   }
-  showDialog('Installera Gubbtrim', '<div class="form-grid"><p><strong>iPhone</strong> · Öppna applänken i Safari. Tryck på Dela och välj Lägg till på hemskärmen.</p>' +
-    '<p><strong>Android</strong> · Öppna applänken i Chrome. Öppna menyn och välj Installera app eller Lägg till på startskärmen.</p>' +
+  showDialog('Installera Gubbtrim', '<div class="form-grid">' + installSteps +
     (location.protocol === 'file:' ? '<p class="muted">Installationen görs från den publicerade applänken.</p>' : '') + '</div>');
 }
 
@@ -982,7 +1019,9 @@ async function loadGroup(id, initial = false) {
 }
 
 async function bootstrap(wanted) {
+  const previous = home.profile?.id;
   home = await api.call('home');
+  if (home.profile?.id !== previous) resetPersonal();
   const invite = new URL(location.href).searchParams.get('join');
   const choices = home.challenges.map(item => item.id);
   const stored = savedJson(groupIdKey, null);
@@ -994,7 +1033,9 @@ async function bootstrap(wanted) {
     ++workoutRequest;
     render();
   }
-  if (invite && !choices.includes(invite) && !wanted) showLogin('join');
+  const next = invite && !choices.includes(invite) && !wanted ? () => showLogin('join') : null;
+  if (home.profile && !home.profile.guide_seen) showWelcomeGuide({ required: true, next });
+  else next?.();
 }
 
 function decimal(form, name, min, max) {
@@ -1016,17 +1057,42 @@ async function handleForm(form) {
   }
   if (kind === 'logout') {
     await api.signOut();
+    resetPersonal();
     dialog.close();
     await bootstrap();
     return;
   }
-  if (kind === 'join') {
-    const schedule = await syncInviteSchedule(form);
-    if (schedule?.start_on && schedule.today < schedule.start_on) {
-      throw new Error('Anmälan öppnar ' + formatStartDay(schedule.start_on) + '.');
-    }
-  }
   const values = new FormData(form);
+  if (kind === 'guide_seen') {
+    await api.personal('guide_seen');
+    home.profile.guide_seen = true;
+    const next = guideNext;
+    guideNext = null;
+    dialog.close();
+    next?.();
+    return;
+  }
+  if (kind === 'measure') {
+    const payload = { date: values.get('date') };
+    for (const key of Object.keys(measurementLabels)) payload[key] = decimal(values, key, 10, 300);
+    const first = Object.keys(measurementLabels).find(key => payload[key] !== null);
+    if (!first) throw new Error('Fyll i minst ett mått.');
+    await api.personal('measure', payload);
+    bodyMetric = first;
+    dialog.close();
+    await refreshPersonal();
+    toast('Dina mått är sparade.');
+    return;
+  }
+  if (kind === 'photo_unlock') return unlockPhotos(values);
+  if (kind === 'save_private_photo') return savePrivatePhoto(values);
+  if (kind === 'delete_private_photo') {
+    await api.personal('delete_photo', { id: values.get('id') });
+    dialog.close();
+    await refreshPersonal();
+    toast('Bilden är borttagen.');
+    return;
+  }
   if (kind === 'create' || kind === 'join') {
     const payload = {
       name: String(values.get('name') ?? '').trim(),
@@ -1034,10 +1100,24 @@ async function handleForm(form) {
       ends_on: values.get('ends_on'),
       invite_code: values.get('invite_code'),
       challenge_id: values.get('challenge_id'),
-      start_measured_on: values.get('start_measured_on'),
-      start_kg: decimal(values, 'start_kg', 20, 500),
-      target_kg: decimal(values, 'target_kg', 20, 500),
     };
+    const schedule = kind === 'join' ? await syncInviteSchedule(form) : { ends_on: payload.ends_on };
+    if (kind === 'join' && !api.demo && !schedule) throw new Error('Kontrollera inbjudningslösenordet.');
+    if (schedule?.start_on && schedule.today < schedule.start_on) {
+      throw new Error('Anmälan öppnar ' + formatStartDay(schedule.start_on) + '.');
+    }
+    if (schedule?.ends_on && schedule.ends_on < (schedule.today ?? home.today)) throw new Error('Utmaningen har avslutats.');
+    if (!home.profile) {
+      const result = await api.call('register', { name: payload.name });
+      home = await api.call('home');
+      render();
+      showWelcomeGuide({ required: true, firstWeighin: true, schedule,
+        recoveryCode: result.recovery_code, next: () => showLogin(kind, payload) });
+      return;
+    }
+    payload.start_measured_on = schedule?.start_on ?? null;
+    payload.start_kg = decimal(values, 'start_kg', 20, 500);
+    payload.target_kg = decimal(values, 'target_kg', 20, 500);
     if (!payload.start_kg || !payload.target_kg || payload.target_kg >= payload.start_kg)
       throw new Error('Fyll i startvikt och en lägre målvikt.');
     if ((!home.profile && !payload.name) || (kind === 'create' && !payload.title)) throw new Error('Fyll i namnet.');
@@ -1109,11 +1189,18 @@ const actions = {
   install,
   invite: showInvite,
   menu: showMenu,
+  guide: () => showWelcomeGuide(),
+  measure: showMeasure,
+  'reload-personal': refreshPersonal,
+  'unlock-photos': showPhotoUnlock,
+  'add-private-photo': showPrivatePhotoForm,
+  'take-private-photo': () => document.querySelector('#private-camera')?.click(),
+  'choose-private-photo': () => document.querySelector('#private-file')?.click(),
   create: () => showLogin('create'),
   join: () => showLogin('join'),
   restore: () => showLogin('restore'),
   demo: async () => { if (api.demo) { writeJson(demoSessionKey, 'demo-alex'); clearInvite(); await bootstrap('demo-challenge'); } },
-  close: () => dialog.close(),
+  close: () => { if (!dialog.dataset.requiredGuide) dialog.close(); },
   'copy-invite': () => copyText(inviteText()),
   'copy-recovery': () => copyText(document.querySelector('#recovery-code')?.textContent ?? ''),
   'end-date': () => showDialog('Ändra slutdatum', formMarkup('end_date', '<label>Slutdatum<input type="date" name="ends_on" min="' +
@@ -1152,10 +1239,15 @@ async function handleClick(button) {
   } else if (data.weightUnit) {
     groupWeightUnit = data.weightUnit;
     updateGroupCharts();
-  } else if (data.groupMetric) {
-    groupMetric = data.groupMetric;
-    for (const tab of app.querySelectorAll('[data-group-metric]')) tab.setAttribute('aria-selected', String(tab.dataset.groupMetric === groupMetric));
-    updateGroupCharts();
+  } else if (data.bodyMetric) {
+    bodyMetric = data.bodyMetric;
+    renderPersonal();
+    document.querySelector('[data-body-metric="' + bodyMetric + '"]')?.focus();
+  } else if (data.privatePhoto) {
+    await showPrivatePhoto(data.privatePhoto);
+  } else if (data.removePrivatePhoto) {
+    showDialog('Ta bort privat bild', formMarkup('delete_private_photo',
+      '<p>Bilden tas bort permanent.</p><input type="hidden" name="id" value="' + esc(data.removePrivatePhoto) + '">', 'Ta bort bilden'));
   } else if (data.ownMetric) {
     ownMetric = data.ownMetric;
     for (const tab of app.querySelectorAll('[data-own-metric]')) tab.setAttribute('aria-selected', String(tab.dataset.ownMetric === ownMetric));
@@ -1206,6 +1298,8 @@ async function handleClick(button) {
   }
 }
 
+dialog.addEventListener('cancel', event => { if (dialog.dataset.requiredGuide) event.preventDefault(); });
+dialog.addEventListener('close', () => { if (!dialog.open) clearPrivatePhotoPreview(); });
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (button && !button.disabled) handleClick(button).catch(error => toast(error.message || 'Något gick fel.', true));
@@ -1262,6 +1356,11 @@ document.addEventListener('change', async event => {
   if (event.target.name === 'invite_code' && event.target.form?.dataset.form === 'join') {
     syncInviteSchedule(event.target.form);
   }
+  if (['private-camera', 'private-file'].includes(event.target.id) && event.target.files[0] && privatePhotoDraft) {
+    privatePhotoDraft = { id: randomId(), payload: null, file: event.target.files[0] };
+    document.querySelector('#private-file-label').textContent = privatePhotoDraft.file.name;
+    return;
+  }
   if (event.target.id === 'chat-photo' && event.target.files[0]) {
     const form = event.target.closest('form');
     const error = form.querySelector('.form-error');
@@ -1303,7 +1402,8 @@ async function tick(event) {
         render();
       }
     }
-    if (view !== 'chat' && (event?.type === 'visibilitychange' || workoutState?.date !== todayInSweden())) {
+    if (view === 'group' || (view === 'profile' &&
+      (event?.type === 'visibilitychange' || workoutState?.date !== todayInSweden()))) {
       await refreshWorkout();
     }
   } catch {

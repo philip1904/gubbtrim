@@ -1,0 +1,266 @@
+const measurementLabels = { chest: 'Bröstkorg', waist: 'Midja', hip: 'Höft/rumpa' };
+const photoAngles = { front: 'Framifrån', side: 'Från sidan', back: 'Bakifrån', other: 'Annan vinkel' };
+const measureTips = '<details class="weigh-tip"><summary>Så mäter du</summary>' +
+  '<p>Använd ett mjukt måttband. Stå avslappnat och håll bandet vågrätt och nära kroppen utan att dra åt. ' +
+  'Mät gärna ungefär vid samma tid och med liknande kläder varje gång.</p><ul>' +
+  '<li><strong>Bröstkorg</strong> · Mät under armarna runt den bredaste delen av bröstet. Sänk armarna när måttbandet ligger på plats.</li>' +
+  '<li><strong>Midja</strong> · Mät mitt emellan nedersta revbenet och höftbenets övre kant, efter en vanlig utandning.</li>' +
+  '<li><strong>Höft/rumpa</strong> · Stå med fötterna ihop och mät runt den bredaste delen över rumpan.</li></ul></details>';
+const photoTips = '<details class="weigh-tip"><summary>Så tar du jämförbara bilder</summary>' +
+  '<p>Ställ mobilen stadigt och använd självutlösaren. Stå avslappnat och ta gärna en bild framifrån och en från sidan. ' +
+  'Använd ungefär samma ljus, kläder, kamerahöjd och avstånd nästa gång.</p></details>';
+const installSteps = '<p><strong>iPhone</strong> · Öppna applänken i Safari. Tryck på Dela och välj Lägg till på hemskärmen.</p>' +
+  '<p><strong>Android</strong> · Öppna applänken i Chrome. Öppna menyn och välj Installera app eller Lägg till på startskärmen.</p>';
+
+let guideNext = null;
+let personalState = null;
+let personalLoad = null;
+let personalError = false;
+let bodyMetric = 'chest';
+let privatePhotoKey = null;
+let privatePhotoUrl = null;
+let privatePhotoDraft = null;
+
+function showWelcomeGuide({ required = false, firstWeighin = false, schedule = group?.challenge,
+  recoveryCode = null, next = null } = {}) {
+  const endDate = schedule?.ends_on;
+  const startDay = schedule?.start_on ?? (schedule?.require_start_weighin ? schedule.started_on : null);
+  const showing = '<div class="guide-copy"><p>Vi kör en viktutmaning tillsammans' +
+    (endDate ? ' fram till <strong>' + esc(formatDay(endDate, true)) + '</strong>' : '') +
+    '. Du sätter ditt eget mål, följer hur det går och kan heja på kompisarna längs vägen.</p>' +
+    '<p><strong>I gruppen delar vi viktresan. På Min sida kan du också följa dina mått, din fettprocent och din muskelmassa ' +
+    'eller spara egna bilder. Allt det är frivilligt och syns bara för dig.</strong></p>' +
+    '<h3>Så börjar du</h3>' +
+    (startDay ? '<p>Startvikten är den vikt du hade <strong>' + esc(formatStartDay(startDay)) +
+      '</strong>. Om du väger dig på startdagen kan du lägga in den vikten i efterhand.</p>' : '') +
+    '<p>Du anger en startvikt och en målvikt. De låses när du har bekräftat dem. Sedan loggar du vikten när det passar dig, ' +
+    'till exempel varje dag, en gång i veckan eller varannan vecka.</p>' +
+    '<h3>Det här kan kompisarna se</h3><p>Gruppen kan se din <strong>startvikt, målvikt, dina loggade vikter, ' +
+    'hur vikten har förändrats och hur långt du har kvar till målet i kg och procent</strong>. ' +
+    'Tryck på en kompis för att se viktkurvan eller spela upp allas viktresor samtidigt. ' +
+    'I gruppvyn följer vi också hur mycket vi gått ner tillsammans och hur mycket vi har kvar till det gemensamma målet.</p>' +
+    '<p>I chatten kan du skriva, dela bilder och ge fistbumps. <strong>Bilder du delar i chatten kan hela gruppen se.</strong></p>' +
+    '<h3>Det här är bara ditt</h3><p>På <strong>Min sida</strong> väljer du själv om du vill logga fettprocent, muskelmassa ' +
+    'eller mått runt bröstkorg, midja och höft/rumpa. Du kan lägga in ett mått i taget, även en dag då du inte väger dig. ' +
+    'Det går lika bra att låta allt vara tomt.</p>' +
+    '<p>När du loggar flera gånger får varje mått, fettprocenten och muskelmassan sin egen kurva, precis som vikten. ' +
+    'Bara du ser de kurvorna. Bilder som du sparar på Min sida är också privata. Där finns tips för att mäta och ta jämförbara bilder.</p>' +
+    '<h3>Vill du köra dagens challenge?</h3><p>När träningspassen är aktiverade i gruppen dyker frågan upp på ' +
+    '<strong>måndagar, onsdagar och fredagar</strong>. Svarar du ja får du se dagens övningar med instruktioner och videolänkar. ' +
+    'Bocka av övningarna när du är klar. När hela passet är gjort får du en <strong>guldstjärna</strong>.</p>' +
+    '<p>I gruppen ser alla vilka som deltar, vilka som är klara och hur många stjärnor var och en har samlat. ' +
+    'Du väljer själv från gång till gång.</p>' +
+    '<h3>Installera Gubbtrim på hemskärmen</h3><p><strong>Vi rekommenderar att du installerar Gubbtrim som app.</strong> ' +
+    'Då öppnar du Gubbtrim direkt från hemskärmen och får bäst upplevelse av funktionerna i appläget.</p>' +
+    '<details class="weigh-tip"><summary>Så installerar du på iPhone och Android</summary>' + installSteps + '</details>' +
+    (recoveryCode ? '<h3>Spara din återställningskod</h3><p>Du behöver koden om du byter telefon eller loggar ut.</p>' +
+      '<code class="code-block" id="recovery-code">' + esc(recoveryCode.match(/.{1,4}/g).join('-')) + '</code>' +
+      action('copy-recovery', 'Kopiera koden', 'quiet') : '') + '</div>';
+  guideNext = next;
+  showDialog('Så funkar Gubbtrim', required
+    ? formMarkup('guide_seen', showing, firstWeighin ? 'Fortsätt till invägning' : 'Fortsätt till Gubbtrim')
+    : showing + '<div class="form-actions">' + action('close', 'Klart', 'primary') + '</div>');
+  if (required) dialog.dataset.requiredGuide = 'true';
+}
+
+function clearPrivatePhotoPreview() {
+  if (privatePhotoUrl) URL.revokeObjectURL(privatePhotoUrl);
+  privatePhotoUrl = null;
+}
+
+function resetPersonal() {
+  personalState = null;
+  personalLoad = null;
+  personalError = false;
+  bodyMetric = 'chest';
+  privatePhotoKey = null;
+  privatePhotoDraft = null;
+  clearPrivatePhotoPreview();
+}
+
+async function refreshPersonal() {
+  const profile = home.profile?.id;
+  if (!profile || personalLoad) return personalLoad;
+  const pending = api.personal('read');
+  personalLoad = pending;
+  try {
+    const result = await pending;
+    if (home.profile?.id === profile && personalLoad === pending) {
+      personalState = result;
+      personalError = false;
+    }
+  } catch {
+    if (home.profile?.id === profile && personalLoad === pending) personalError = true;
+  } finally {
+    if (personalLoad === pending) {
+      personalLoad = null;
+      renderPersonal();
+    }
+  }
+}
+
+function renderPersonal() {
+  const slot = document.querySelector('#personal-section');
+  if (!slot) return;
+  if (!personalState) {
+    slot.innerHTML = '<section class="card"><h2>Privata mått och bilder</h2>' + (personalError
+      ? '<p class="muted">Dina privata uppgifter kunde inte hämtas.</p>' + action('reload-personal', 'Försök igen', 'quiet')
+      : '<p class="muted">Hämtar dina privata uppgifter …</p>') + '</section>';
+    return;
+  }
+  const paths = Object.entries(measurementLabels).map(([key, label]) => {
+    const points = personalState.measurements.filter(row => row[key] !== null)
+      .map(row => ({ date: row.date, value: row[key] }));
+    return { key, label, points };
+  });
+  const selected = paths.find(path => path.key === bodyMetric);
+  const latest = selected.points.at(-1);
+  const photoButtons = personalState.photos.map(photo => '<button type="button" class="btn quiet private-photo-row" data-private-photo="' +
+    esc(photo.id) + '">' + icon('photo') + '<span>' + esc(photoAngles[photo.angle]) + '<small>' +
+    esc(formatDay(photo.date, true)) + '</small></span></button>').join('');
+  slot.innerHTML = '<section class="card"><div class="section-head"><div><h2>Mina mått</h2>' +
+    '<p class="muted">Frivilligt · Bara du</p></div>' + action('measure', 'Lägg in mått', 'quiet', 'log') + '</div>' +
+    '<div class="tabs measure-tabs" role="tablist" aria-label="Kroppsmått">' + paths.map(path =>
+      '<button type="button" role="tab" data-body-metric="' + path.key + '" aria-selected="' +
+      (path.key === bodyMetric) + '">' + esc(path.label) + '</button>').join('') + '</div>' +
+    (latest ? '<p class="measure-latest"><strong>' + esc(number(latest.value, 1)) + ' cm</strong><span class="muted">' +
+      esc(formatDay(latest.date, true)) + '</span></p>' : '') +
+    '<div class="graph-wrap" id="measure-chart"></div><p class="chart-note" id="measure-detail"></p>' + measureTips + '</section>' +
+    '<section class="card"><div class="section-head"><div><h2>Mina bilder</h2><p class="muted">Frivilligt · Bara du</p></div>' +
+    (privatePhotoKey ? action('add-private-photo', 'Lägg in bild', 'quiet', 'photo') :
+      action('unlock-photos', personalState.photo_key ? 'Lås upp bilder' : 'Aktivera bilder', 'quiet', 'photo')) + '</div>' +
+    (privatePhotoKey ? photoButtons ? '<div class="private-photo-list">' + photoButtons + '</div>' :
+      '<p class="muted">Dina bilder visas här när du har sparat en.</p>' :
+      '<p class="muted">' + (personalState.photo_key ? 'Lås upp med ditt bildlösenord för att visa och lägga in bilder.' :
+        'Välj ett separat bildlösenord första gången. Bilderna krypteras på din enhet innan de sparas.') + '</p>') +
+    photoTips + '</section>';
+  const labelPoint = point => number(point.value, 1) + ' cm';
+  graph(document.querySelector('#measure-chart'), {
+    base: selected.points[0]?.date, end: latest?.date, label: selected.label + ' över tid',
+    series: [{ id: selected.key, color: colors[0], name: selected.label, points: selected.points }],
+    empty: 'Lägg in ett mått för att börja din kurva.', pointLabel: labelPoint, yLabel: value => number(value, 1),
+    pick: point => { document.querySelector('#measure-detail').textContent = labelPoint(point) + ' · ' + formatDay(point.date, true); },
+  });
+}
+
+function showMeasure() {
+  const day = todayInSweden();
+  showDialog('Lägg in mått', formMarkup('measure',
+    '<p class="muted">Bara du ser måtten. Fyll i ett eller flera värden. Mått du lämnar tomma ändras inte.</p>' +
+    '<label>Mätdatum<input name="date" type="date" value="' + day + '" max="' + day + '" required></label>' +
+    Object.entries(measurementLabels).map(([key, label]) => field(key, label + ' i cm')).join('') + measureTips, 'Spara mått'));
+}
+
+const encodeText = value => new TextEncoder().encode(value);
+const randomBytes = size => crypto.getRandomValues(new Uint8Array(size));
+const fromBase64 = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+function toBase64(bytes) {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 16384) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 16384));
+  }
+  return btoa(binary);
+}
+
+async function photoWrappingKey(passphrase, salt) {
+  const source = await crypto.subtle.importKey('raw', encodeText(passphrase), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, source,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+function photoCipher(iv, context) {
+  return { name: 'AES-GCM', iv, additionalData: encodeText('Gubbtrim bilder v1/' + context) };
+}
+
+function showPhotoUnlock() {
+  const setup = !personalState.photo_key;
+  showDialog(setup ? 'Välj bildlösenord' : 'Lås upp dina bilder', formMarkup('photo_unlock',
+    (setup ? '<p>Välj ett lösenord med minst 12 tecken. Använd samma lösenord om du byter enhet. ' +
+      'Spara det på ett säkert ställe. Om du tappar det går bilderna inte att låsa upp med din återställningskod.</p>' : '') +
+    '<label>Bildlösenord<input name="passphrase" type="password" maxlength="256" ' +
+    (setup ? 'minlength="12" autocomplete="new-password"' : 'autocomplete="current-password"') + ' required></label>' +
+    (setup ? '<label>Upprepa bildlösenordet<input name="confirmation" type="password" maxlength="256" autocomplete="new-password" required></label>' : ''),
+    setup ? 'Aktivera bilder' : 'Lås upp'));
+}
+
+async function unlockPhotos(values) {
+  if (!crypto.subtle) throw new Error('Öppna Gubbtrim via den säkra applänken för att använda bilder.');
+  const passphrase = String(values.get('passphrase'));
+  const box = personalState.photo_key;
+  const profile = home.profile.id;
+  let bytes;
+  if (box) {
+    const key = await photoWrappingKey(passphrase, fromBase64(box.salt));
+    try {
+      bytes = new Uint8Array(await crypto.subtle.decrypt(photoCipher(fromBase64(box.iv), profile), key, fromBase64(box.wrapped)));
+    } catch { throw new Error('Bildlösenordet stämmer inte.'); }
+  } else {
+    if (passphrase.trim().length < 12 || passphrase !== values.get('confirmation'))
+      throw new Error('Använd minst 12 tecken och skriv samma lösenord i båda fälten.');
+    const salt = randomBytes(16), iv = randomBytes(12);
+    bytes = randomBytes(32);
+    const key = await photoWrappingKey(passphrase, salt);
+    const wrapped = new Uint8Array(await crypto.subtle.encrypt(photoCipher(iv, profile), key, bytes));
+    const envelope = { salt: toBase64(salt), iv: toBase64(iv), wrapped: toBase64(wrapped) };
+    try {
+      await api.personal('set_photo_key', envelope);
+    } catch (error) {
+      await refreshPersonal();
+      throw error;
+    }
+    personalState.photo_key = envelope;
+  }
+  privatePhotoKey = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  bytes.fill(0);
+  dialog.close();
+  renderPersonal();
+  if (!box) showPrivatePhotoForm();
+}
+
+function showPrivatePhotoForm() {
+  const today = todayInSweden();
+  privatePhotoDraft = { id: randomId(), payload: null, file: null };
+  showDialog('Lägg in privat bild', formMarkup('save_private_photo',
+    '<p class="muted">Bara du ser bilderna som sparas här.</p>' +
+    '<div class="form-pair"><label>Bilddatum<input name="date" type="date" max="' + today +
+    '" value="' + today + '" required></label><label>Vinkel<select name="angle">' +
+    Object.entries(photoAngles).map(([key, label]) => '<option value="' + key + '">' + esc(label) + '</option>').join('') +
+    '</select></label></div><div class="form-actions">' + action('take-private-photo', 'Ta bild', 'quiet', 'photo') +
+    action('choose-private-photo', 'Välj bild', 'quiet') + '</div>' +
+    '<input id="private-camera" name="camera" type="file" accept="image/*" capture="user" hidden>' +
+    '<input id="private-file" name="file" type="file" accept="image/*" hidden>' +
+    '<p class="muted" id="private-file-label">Ingen bild vald.</p>' + photoTips, 'Spara bild'));
+}
+
+async function savePrivatePhoto(values) {
+  const draft = privatePhotoDraft;
+  if (!privatePhotoKey || !draft?.file) throw new Error('Ta en bild eller välj en befintlig bild.');
+  if (!draft.payload) {
+    const file = await makeJpeg(draft.file);
+    if (file.size > 1048576) throw new Error('Bilden är för stor. Välj en mindre bild.');
+    const iv = randomBytes(12);
+    const buffer = await crypto.subtle.encrypt(photoCipher(iv, draft.id), privatePhotoKey, await file.arrayBuffer());
+    draft.payload = { iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(buffer)) };
+  }
+  await api.personal('save_photo', { ...draft.payload, id: draft.id, date: values.get('date'), angle: values.get('angle') });
+  privatePhotoDraft = null;
+  dialog.close();
+  await refreshPersonal();
+  toast('Din privata bild är sparad.');
+}
+
+async function showPrivatePhoto(id) {
+  const key = privatePhotoKey;
+  const photo = personalState?.photos.find(item => item.id === id);
+  if (!key || !photo) return;
+  const result = await api.personal('get_photo', { id });
+  if (privatePhotoKey !== key || view !== 'profile' || dialog.open) return;
+  const decrypted = await crypto.subtle.decrypt(photoCipher(fromBase64(result.iv), id), key, fromBase64(result.ciphertext));
+  if (privatePhotoKey !== key || view !== 'profile' || dialog.open) return;
+  const url = URL.createObjectURL(new Blob([decrypted], { type: 'image/jpeg' }));
+  const description = photoAngles[photo.angle] + ' · ' + formatDay(photo.date, true);
+  showDialog('Min bild', '<div class="form-grid"><img class="expanded-photo" src="' + esc(url) + '" alt="' +
+    esc(description) + '"><p class="muted">' + esc(description) + '</p>' +
+    '<button type="button" class="btn quiet" data-remove-private-photo="' + esc(id) + '">Ta bort bilden</button></div>');
+  privatePhotoUrl = url;
+}

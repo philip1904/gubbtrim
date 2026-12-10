@@ -8,7 +8,8 @@ revoke all on schema gubbtrim from public, anon, authenticated;
 create table gubbtrim.profiles (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(name) between 1 and 32),
-  recovery_hash bytea not null unique
+  recovery_hash bytea not null unique,
+  guide_seen boolean not null default false
 );
 create table gubbtrim.devices (
   auth_id uuid primary key references auth.users(id) on delete cascade,
@@ -184,18 +185,7 @@ language sql stable set search_path = '' as $$
             where baseline.ready and e.challenge_id = m.challenge_id and e.profile_id = m.profile_id
               and e.measured_on >= baseline.start_on and e.weight is not null
           ), '[]'::jsonb),
-          'fat', coalesce((
-            select jsonb_agg(jsonb_build_object('date', measured_on, 'value', fat - first_fat) order by measured_on)
-            from (select measured_on, fat, first_value(fat) over (order by measured_on) as first_fat
-              from gubbtrim.entries where baseline.ready and challenge_id = m.challenge_id and profile_id = m.profile_id
-                and measured_on >= baseline.start_on and fat is not null) f
-          ), '[]'::jsonb),
-          'muscle', coalesce((
-            select jsonb_agg(jsonb_build_object('date', measured_on, 'value', muscle - first_muscle) order by measured_on)
-            from (select measured_on, muscle, first_value(muscle) over (order by measured_on) as first_muscle
-              from gubbtrim.entries where baseline.ready and challenge_id = m.challenge_id and profile_id = m.profile_id
-                and measured_on >= baseline.start_on and muscle is not null) mu
-          ), '[]'::jsonb)
+          'fat', '[]'::jsonb, 'muscle', '[]'::jsonb
         )
       ) order by m.color)
       from gubbtrim.members m join gubbtrim.profiles p on p.id = m.profile_id
@@ -295,7 +285,7 @@ begin
   end if;
   if p_action = 'home' then
     return jsonb_build_object('today', today, 'profile', (
-      select jsonb_build_object('id', id, 'name', name) from gubbtrim.profiles where id = me
+      select jsonb_build_object('id', id, 'name', name, 'guide_seen', guide_seen) from gubbtrim.profiles where id = me
     ), 'challenges', coalesce((
       select jsonb_agg(jsonb_build_object('id', c.id, 'title', c.title, 'ends_on', c.ends_on)
         order by (c.ends_on < today), c.started_on desc, c.id)
@@ -317,13 +307,9 @@ begin
     return jsonb_build_object('ok', true);
   end if;
 
-  if p_action in ('create', 'join') then
-    start_kg := (p_payload->>'start_kg')::numeric;
-    target_kg := (p_payload->>'target_kg')::numeric;
-    if start_kg is null or target_kg is null or start_kg not between 20 and 500
-      or target_kg not between 20 and 500 or target_kg >= start_kg then
-      raise exception 'Fyll i startvikt och en lägre målvikt.';
-    end if;
+  if p_action in ('register', 'create', 'join') and me is null then
+    perform pg_advisory_xact_lock(hashtextextended(device::text, 71));
+    me := gubbtrim.current_profile();
     if me is null then
       name_value := btrim(coalesce(p_payload->>'name', ''));
       if char_length(name_value) not between 1 and 32 then
@@ -333,6 +319,17 @@ begin
       insert into gubbtrim.profiles(name, recovery_hash) values (name_value, extensions.digest(code, 'sha256'))
         returning id into me;
       insert into gubbtrim.devices(auth_id, profile_id) values (device, me);
+    end if;
+  end if;
+  if p_action = 'register' then
+    return jsonb_build_object('recovery_code', code);
+  end if;
+  if p_action in ('create', 'join') then
+    start_kg := (p_payload->>'start_kg')::numeric;
+    target_kg := (p_payload->>'target_kg')::numeric;
+    if start_kg is null or target_kg is null or start_kg not between 20 and 500
+      or target_kg not between 20 and 500 or target_kg >= start_kg then
+      raise exception 'Fyll i startvikt och en lägre målvikt.';
     end if;
     if p_action = 'create' then
       name_value := btrim(coalesce(p_payload->>'title', ''));
@@ -644,6 +641,7 @@ declare
   current_status text := 'closed';
   stars int;
   mask int;
+  standings jsonb;
 begin
   if me is null or not exists (
     select 1 from gubbtrim.members m where m.challenge_id = p_challenge_id and m.profile_id = me
@@ -707,14 +705,25 @@ begin
       else 'declined'
     end;
   end if;
-  select count(*)::int into stars
-    from gubbtrim.workout_progress where challenge_id = p_challenge_id and profile_id = me
-      and completed_at is not null;
+  select coalesce(jsonb_agg(jsonb_build_object('id', m.profile_id, 'name', p.name, 'color', m.color,
+    'stars', x.stars, 'status', case when x.finished_today then 'complete' when x.joined_today then 'accepted' end)
+    order by x.stars desc, m.color), '[]'::jsonb) into standings
+    from gubbtrim.members m
+    join gubbtrim.profiles p on p.id = m.profile_id
+    cross join lateral (
+      select count(*) filter (where w.completed_at is not null) as stars,
+        bool_or(active_day and w.workout_on = today and w.participates) as joined_today,
+        bool_or(active_day and w.workout_on = today and w.completed_at is not null) as finished_today
+      from gubbtrim.workout_progress w where w.challenge_id = p_challenge_id and w.profile_id = m.profile_id
+    ) x
+    where m.challenge_id = p_challenge_id;
+
+  select (item->>'stars')::int into stars from jsonb_array_elements(standings) as item where item->>'id' = me::text;
   return jsonb_build_object(
-    'enabled', true, 'date', today, 'status', current_status, 'stars', stars,
+    'enabled', true, 'date', today, 'status', current_status, 'stars', stars, 'standings', standings,
     'checked', coalesce(progress.checked, 0),
     'movements', case when progress.participates then (
-      select jsonb_agg(item - 'exercise' order by (item->>'id')::int)
+      select jsonb_agg(item order by (item->>'id')::int)
       from gubbtrim.workout_days d
       cross join lateral jsonb_array_elements(d.movements) item
       where d.challenge_id = p_challenge_id and d.workout_on = today
@@ -733,6 +742,136 @@ revoke all on function gubbtrim_access.workout(uuid,text,date,int,boolean) from 
 revoke all on function public.gubbtrim_workout(uuid,text,date,int,boolean) from public, anon;
 grant execute on function gubbtrim_access.workout(uuid,text,date,int,boolean) to authenticated;
 grant execute on function public.gubbtrim_workout(uuid,text,date,int,boolean) to authenticated;
+
+-- Private data follows the profile across devices. The browser encrypts each photo.
+create table gubbtrim.body_measurements (
+  profile_id uuid not null references gubbtrim.profiles(id) on delete cascade,
+  measured_on date not null,
+  chest numeric(4,1) check (chest between 10 and 300),
+  waist numeric(4,1) check (waist between 10 and 300),
+  hip numeric(4,1) check (hip between 10 and 300),
+  primary key (profile_id, measured_on),
+  check (num_nonnulls(chest, waist, hip) > 0)
+);
+
+create table gubbtrim.photo_keys (
+  profile_id uuid primary key references gubbtrim.profiles(id) on delete cascade,
+  salt bytea not null check (octet_length(salt) = 16),
+  iv bytea not null check (octet_length(iv) = 12),
+  wrapped_key bytea not null check (octet_length(wrapped_key) = 48)
+);
+
+create table gubbtrim.private_photos (
+  profile_id uuid not null references gubbtrim.photo_keys(profile_id) on delete cascade,
+  id uuid not null,
+  taken_on date not null,
+  angle text not null check (angle in ('front', 'side', 'back', 'other')),
+  iv bytea not null check (octet_length(iv) = 12),
+  ciphertext bytea not null check (octet_length(ciphertext) between 17 and 1048592),
+  created_at timestamptz not null default now(),
+  primary key (profile_id, id)
+);
+
+alter table gubbtrim.body_measurements enable row level security;
+alter table gubbtrim.photo_keys enable row level security;
+alter table gubbtrim.private_photos enable row level security;
+
+create function gubbtrim_access.personal(p_action text, p_payload jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  me uuid := gubbtrim.current_profile();
+  day date;
+  chest_value numeric;
+  waist_value numeric;
+  hip_value numeric;
+  photo_id uuid;
+  result jsonb;
+begin
+  if auth.uid() is null or me is null then
+    raise exception 'Logga in igen.';
+  end if;
+  case p_action
+  when 'guide_seen' then
+    update gubbtrim.profiles set guide_seen = true where id = me and not guide_seen;
+  when 'read' then
+    return jsonb_build_object(
+      'measurements', coalesce((select jsonb_agg(
+        jsonb_build_object('date', m.measured_on, 'chest', m.chest, 'waist', m.waist, 'hip', m.hip)
+        order by m.measured_on)
+        from gubbtrim.body_measurements m where m.profile_id = me), '[]'::jsonb),
+      'photo_key', (select jsonb_build_object('salt', encode(k.salt, 'base64'), 'iv', encode(k.iv, 'base64'),
+        'wrapped', encode(k.wrapped_key, 'base64')) from gubbtrim.photo_keys k where k.profile_id = me),
+      'photos', coalesce((select jsonb_agg(
+        jsonb_build_object('id', f.id, 'date', f.taken_on, 'angle', f.angle)
+        order by f.taken_on desc, f.created_at desc, f.id)
+        from gubbtrim.private_photos f where f.profile_id = me), '[]'::jsonb));
+  when 'measure' then
+    day := (p_payload->>'date')::date;
+    chest_value := (p_payload->>'chest')::numeric;
+    waist_value := (p_payload->>'waist')::numeric;
+    hip_value := (p_payload->>'hip')::numeric;
+    if day is null or day > gubbtrim.today() or not isfinite(day) or
+      num_nonnulls(chest_value, waist_value, hip_value) = 0 or
+      chest_value not between 10 and 300 or waist_value not between 10 and 300 or hip_value not between 10 and 300 then
+      raise exception 'Ange minst ett mått och ett datum fram till idag.';
+    end if;
+    insert into gubbtrim.body_measurements as current_measurement (profile_id, measured_on, chest, waist, hip)
+    values (me, day, chest_value, waist_value, hip_value)
+    on conflict (profile_id, measured_on) do update set
+      chest = coalesce(excluded.chest, current_measurement.chest),
+      waist = coalesce(excluded.waist, current_measurement.waist),
+      hip = coalesce(excluded.hip, current_measurement.hip);
+  when 'set_photo_key' then
+    if length(p_payload->>'salt') is distinct from 24
+      or length(p_payload->>'iv') is distinct from 16
+      or length(p_payload->>'wrapped') is distinct from 64 then
+      raise exception 'Bildlåset kunde inte sparas.';
+    end if;
+    insert into gubbtrim.photo_keys (profile_id, salt, iv, wrapped_key)
+      values (me, decode(p_payload->>'salt', 'base64'), decode(p_payload->>'iv', 'base64'),
+        decode(p_payload->>'wrapped', 'base64'))
+      on conflict (profile_id) do nothing;
+    if not found then
+      raise exception 'Det finns redan ett bildlösenord för din profil. Öppna Mina bilder igen för att låsa upp.';
+    end if;
+  when 'save_photo' then
+    day := (p_payload->>'date')::date;
+    photo_id := (p_payload->>'id')::uuid;
+    if day is null or day > gubbtrim.today() or not isfinite(day) or photo_id is null or
+      length(p_payload->>'iv') is distinct from 16 or
+      not coalesce(length(p_payload->>'ciphertext') between 24 and 1398124, false) or
+      not exists(select 1 from gubbtrim.photo_keys k where k.profile_id = me) then
+      raise exception 'Bilden kunde inte sparas. Kontrollera datumet och försök igen.';
+    end if;
+    insert into gubbtrim.private_photos (profile_id, id, taken_on, angle, iv, ciphertext)
+      values (me, photo_id, day, p_payload->>'angle', decode(p_payload->>'iv', 'base64'),
+        decode(p_payload->>'ciphertext', 'base64'))
+      on conflict (profile_id, id) do nothing;
+  when 'get_photo' then
+    select jsonb_build_object('iv', encode(f.iv, 'base64'), 'ciphertext', encode(f.ciphertext, 'base64'))
+      into result from gubbtrim.private_photos f
+      where f.profile_id = me and f.id = (p_payload->>'id')::uuid;
+    if not found then
+      raise exception 'Bilden finns inte på din sida.';
+    end if;
+    return result;
+  when 'delete_photo' then
+    delete from gubbtrim.private_photos f where f.profile_id = me and f.id = (p_payload->>'id')::uuid;
+  else
+    raise exception 'Okänd åtgärd.';
+  end case;
+  return jsonb_build_object('ok', true);
+end
+$$;
+
+create function public.gubbtrim_personal(p_action text, p_payload jsonb default '{}'::jsonb) returns jsonb
+language sql security invoker set search_path = '' as $$
+  select gubbtrim_access.personal(p_action, p_payload)
+$$;
+revoke all on function gubbtrim_access.personal(text,jsonb) from public, anon;
+revoke all on function public.gubbtrim_personal(text,jsonb) from public, anon;
+grant execute on function gubbtrim_access.personal(text,jsonb) to authenticated;
+grant execute on function public.gubbtrim_personal(text,jsonb) to authenticated;
 
 alter table gubbtrim.profiles enable row level security;
 alter table gubbtrim.devices enable row level security;

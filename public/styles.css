@@ -293,3 +293,29 @@ dialog .expanded-photo { display: block; margin-inline: auto; max-height: 75svh;
 .weigh-tip { color: var(--muted); font-size: .9rem; background: #102a31; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 .weigh-tip summary { color: var(--mint); font-weight: 720; cursor: pointer; }
 .weigh-tip p { margin-top: 6px; }
+
+dialog[data-required-guide] [data-action="close"] { display: none; }
+.guide-copy { display: grid; gap: 10px; }
+.guide-copy h3 { margin-top: 8px; }
+.guide-copy p { line-height: 1.5; }
+.guide-copy .btn { justify-self: start; }
+.workout-item { border-top: 1px solid var(--line); padding-bottom: 7px; }
+.workout-item .workout-movement { border: 0; padding-bottom: 4px; }
+.movement-guide { margin: 0 0 3px 31px; font-size: .9rem; }
+.movement-guide summary { cursor: pointer; color: var(--muted); width: fit-content; padding: 5px 0; }
+.movement-guide p { margin: 3px 0 6px; }
+.movement-guide a { display: inline-block; padding: 3px 0; color: var(--mint, #63e5c0); }
+.stars-list { display: grid; gap: 2px; padding: 0; margin: 9px 0 0; list-style: none; }
+.stars-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.stars-list small, .private-photo-row small { display: block; color: var(--muted); }
+.star-total { margin-left: auto; font-weight: 750; color: var(--yellow); white-space: nowrap; }
+
+#personal-section { display: grid; gap: 14px; }
+#personal-section .measure-tabs { flex-wrap: wrap; width: fit-content; }
+#personal-section .section-head { flex-wrap: wrap; }
+.measure-latest { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 12px 0 0; }
+.measure-latest strong { font-size: 1.3rem; }
+.private-photo-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+.private-photo-row { justify-content: flex-start; text-align: left; }
+.weigh-tip ul { padding-inline-start: 20px; margin: 8px 0 0; }
+.weigh-tip li { margin-bottom: 4px; }
