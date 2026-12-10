@@ -498,14 +498,15 @@ class DemoGubbtrim {
         const profile = group.members.find(peer => peer.id === item.profile_id);
         return { ...item, name: profile.name, color: profile.color, bumps: reactions.length, bumped: reactions.includes(profileId) };
       }), own: feed.filter(item => item.profile_id === profileId).reverse()
-        .map(({ date, kind, km, minutes }) => ({ date, kind, km, minutes })) };
+        .map(({ date, kind, km, minutes, meters, seconds, calories }) => ({ date, kind, km, minutes, meters, seconds, calories })) };
     }
     if (action === 'save' && !sessions.some(item => item.id === payload.id)) {
       const today = todayInSweden();
       if (today > group.ends_on || payload.date < member.joined_on || payload.date > today)
         throw new Error('Välj en dag under utmaningen fram till idag.');
-      const { id, date, kind, km, minutes } = payload;
-      sessions.push({ id, date, kind, km, minutes, profile_id: profileId, reactions: [], created_at: new Date().toISOString() });
+      const { id, date, kind, km, minutes, meters, seconds, calories } = payload;
+      sessions.push({ id, date, kind, km, minutes, meters, seconds, calories,
+        profile_id: profileId, reactions: [], created_at: new Date().toISOString() });
     }
     if (action === 'react') {
       const pass = sessions.find(item => item.id === payload.id && item.profile_id !== profileId);

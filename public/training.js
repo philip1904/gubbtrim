@@ -1,9 +1,12 @@
 const trainingKinds = {
-  crossfit: { label: 'CrossFit', verb: 'körde CrossFit' },
-  gym: { label: 'Gym', verb: 'tränade på gym' },
-  walking: { label: 'Promenad', verb: 'gick', cardio: true },
-  running: { label: 'Löpning', verb: 'sprang', cardio: true },
-  cycling: { label: 'Cykel', verb: 'cyklade', cardio: true },
+  crossfit: { label: 'CrossFit', verb: 'körde CrossFit', fields: 'minutes' },
+  gym: { label: 'Gym', verb: 'tränade på gym', fields: 'minutes' },
+  walking: { label: 'Promenad', verb: 'gick', fields: 'cardio' },
+  running: { label: 'Löpning', verb: 'sprang', fields: 'cardio' },
+  cycling: { label: 'Cykel', verb: 'cyklade', fields: 'cardio' },
+  rowing: { label: 'Rodd', verb: 'rodde', fields: 'erg' },
+  ski: { label: 'Ski', verb: 'körde Ski', fields: 'erg' },
+  mikkos: { label: 'Mikkos', verb: 'körde Mikkos', fields: 'mikkos' },
   challenge: { label: 'Dagens challenge', verb: 'klarade dagens challenge' },
 };
 const trainingPreference = () => 'gubbtrim-training-days:' + home.profile?.id;
@@ -28,6 +31,11 @@ function showLogChoices() {
     action('log-weight', 'Vikt', 'primary') + action('log-training', 'Träning', 'quiet') + '</div>');
 }
 
+function integerTrainingField(name, label, min, max, required = false) {
+  return '<label>' + label + '<input type="number" name="' + name + '" min="' + min +
+    '" max="' + max + '" step="1" inputmode="numeric"' + (required ? ' required' : '') + '></label>';
+}
+
 function showTrainingForm() {
   const today = todayInSweden();
   if (today > group.challenge.ends_on) {
@@ -41,26 +49,41 @@ function showTrainingForm() {
     '<fieldset class="training-kinds"><legend>Aktivitet</legend><div class="activity-options">' + options +
     '</div></fieldset><label>Datum<input type="date" name="date" value="' + today + '" max="' + today + '"' +
     (trainingState ? ' min="' + esc(trainingState.joined_on) + '"' : '') + ' required></label>' +
-    '<fieldset class="form-pair training-cardio" hidden disabled>' + field('km', 'Distans i km (valfritt)') +
-    '<label>Minuter (valfritt)<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric"></label></fieldset>' +
+    '<fieldset class="training-cardio" data-training-fields="cardio" hidden disabled>' +
+    field('km', 'Distans i km (valfritt)') + '</fieldset>' +
+    '<fieldset class="training-cardio" data-training-fields="cardio minutes" hidden disabled>' +
+    integerTrainingField('minutes', 'Minuter (valfritt)', 1, 1440) + '</fieldset>' +
+    '<fieldset class="training-cardio" data-training-fields="erg" hidden disabled>' +
+    integerTrainingField('meters', 'Distans i meter (valfritt)', 1, 1000000) + '</fieldset>' +
+    '<fieldset class="training-cardio" data-training-fields="mikkos" hidden disabled>' +
+    integerTrainingField('calories', 'Kalorier (cal)', 1, 100000, true) + '</fieldset>' +
+    '<fieldset class="form-pair training-cardio" data-training-fields="erg mikkos" hidden disabled>' +
+    '<legend>Tid</legend>' + integerTrainingField('erg_minutes', 'Minuter', 0, 1440) +
+    integerTrainingField('erg_seconds', 'Sekunder', 0, 59) + '</fieldset>' +
     '<p class="muted">Syns för gruppen</p>', 'Spara passet'));
   dialog.querySelector('form').dataset.sessionId = randomId();
 }
 
 function syncTrainingFields(form) {
-  const cardio = form.querySelector('.training-cardio');
-  const enabled = !!trainingKinds[form.elements.kind.value]?.cardio;
-  cardio.hidden = !enabled;
-  cardio.disabled = !enabled;
+  const fields = trainingKinds[form.elements.kind.value]?.fields;
+  for (const section of form.querySelectorAll('[data-training-fields]')) {
+    const enabled = section.dataset.trainingFields.split(' ').includes(fields);
+    section.hidden = !enabled;
+    section.disabled = !enabled;
+  }
 }
 
 async function saveTraining(form, values) {
   const challengeId = group.challenge.id;
-  const cardio = trainingKinds[values.get('kind')]?.cardio;
-  const minutes = cardio ? values.get('minutes') : '';
+  const kind = values.get('kind');
+  const wholeNumber = name => values.get(name) ? Number(values.get(name)) : null;
+  const seconds = Number(values.get('erg_minutes')) * 60 + Number(values.get('erg_seconds'));
+  if (kind === 'mikkos' && !seconds) throw new Error('Fyll i tiden för Mikkos i minuter och sekunder.');
+  if (seconds > 86400) throw new Error('Fyll i en tid på högst 24 timmar.');
   await api.training('save', {
-    challenge_id: challengeId, id: form.dataset.sessionId, date: values.get('date'), kind: values.get('kind'),
-    km: cardio ? decimal(values, 'km', 0.1, 1000) : null, minutes: minutes ? Number(minutes) : null,
+    challenge_id: challengeId, id: form.dataset.sessionId, date: values.get('date'), kind,
+    km: decimal(values, 'km', 0.1, 1000), minutes: wholeNumber('minutes'),
+    meters: wholeNumber('meters'), seconds: seconds || null, calories: wholeNumber('calories'),
   });
   if (group?.challenge.id !== challengeId) return;
   if (form.isConnected && dialog.open) dialog.close();
@@ -69,9 +92,20 @@ async function saveTraining(form, values) {
   toast('Ditt träningspass är sparat.');
 }
 
+function trainingDuration(seconds) {
+  if (!seconds) return '';
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return [minutes ? number(minutes) + ' min' : '', rest ? number(rest) + ' sek' : ''].filter(Boolean).join(' ');
+}
+
 function trainingDetails(pass) {
-  return [pass.km !== null ? svDistance.format(pass.km) + ' km' : '',
-    pass.minutes !== null ? number(pass.minutes) + ' min' : ''].filter(Boolean).join(' · ');
+  return [
+    Number.isFinite(pass.km) ? svDistance.format(pass.km) + ' km' : '',
+    Number.isFinite(pass.meters) ? number(pass.meters) + ' m' : '',
+    Number.isFinite(pass.calories) ? number(pass.calories) + ' cal' : '',
+    Number.isFinite(pass.minutes) ? number(pass.minutes) + ' min' : trainingDuration(pass.seconds),
+  ].filter(Boolean).join(' · ');
 }
 
 const svDistance = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1 });
@@ -110,7 +144,7 @@ async function refreshTraining(force = false) {
   const id = group?.challenge.id;
   const profile = home.profile?.id;
   if (!id || !profile || (trainingLoad && !force)) return;
-  const pending = api.training('read', { challenge_id: id });
+  const pending = api.training('read', { challenge_id: id, catalog: 2 });
   trainingLoad = pending;
   try {
     const next = await pending;
