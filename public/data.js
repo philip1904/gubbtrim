@@ -218,6 +218,14 @@ class SupabaseGubbtrim {
     });
   }
 
+  async training(action, payload) {
+    const session = await this.ensureSession();
+    if (!session) throw new Error('Logga in igen.');
+    return this.request('/rest/v1/rpc/gubbtrim_training', {
+      method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload },
+    });
+  }
+
   async inviteSchedule(challengeId, code) {
     return this.request('/rest/v1/rpc/gubbtrim_invite_schedule', {
       method: 'POST', body: { p_challenge_id: challengeId, p_invite_code: code },
@@ -474,6 +482,38 @@ class DemoGubbtrim {
       if (payload.active) message.reactions.push(profile.id);
     }
     save();
+    return { ok: true };
+  }
+
+  async training(action, payload) {
+    const store = this.read();
+    const profileId = savedJson(demoSessionKey, null);
+    const group = store.groups.find(item => item.id === payload.challenge_id);
+    const member = group?.members.find(item => item.id === profileId);
+    if (!member) throw new Error('Du behöver vara med i gruppen.');
+    const sessions = group.training ??= [];
+    if (action === 'read') {
+      const feed = sessions.slice().sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
+      return { joined_on: member.joined_on, feed: feed.slice(0, 20).map(({ reactions, ...item }) => {
+        const profile = group.members.find(peer => peer.id === item.profile_id);
+        return { ...item, name: profile.name, color: profile.color, bumps: reactions.length, bumped: reactions.includes(profileId) };
+      }), own: feed.filter(item => item.profile_id === profileId).reverse()
+        .map(({ date, kind, km, minutes }) => ({ date, kind, km, minutes })) };
+    }
+    if (action === 'save' && !sessions.some(item => item.id === payload.id)) {
+      const today = todayInSweden();
+      if (today > group.ends_on || payload.date < member.joined_on || payload.date > today)
+        throw new Error('Välj en dag under utmaningen fram till idag.');
+      const { id, date, kind, km, minutes } = payload;
+      sessions.push({ id, date, kind, km, minutes, profile_id: profileId, reactions: [], created_at: new Date().toISOString() });
+    }
+    if (action === 'react') {
+      const pass = sessions.find(item => item.id === payload.id && item.profile_id !== profileId);
+      if (!pass) throw new Error('Välj ett träningspass från en kompis i gruppen.');
+      pass.reactions = pass.reactions.filter(id => id !== profileId);
+      if (payload.active) pass.reactions.push(profileId);
+    }
+    writeJson(demoDatabaseKey, store);
     return { ok: true };
   }
 

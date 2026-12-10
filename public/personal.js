@@ -39,6 +39,8 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     'hur vikten har förändrats och hur långt du har kvar till målet i kg och procent</strong>. ' +
     'Tryck på en kompis för att se viktkurvan eller spela upp allas viktresor samtidigt. ' +
     'I gruppvyn följer vi också hur mycket vi gått ner tillsammans och hur mycket vi har kvar till det gemensamma målet.</p>' +
+    '<p>Du kan också logga egen träning. Passen syns för gruppen under <strong>Senaste träningen</strong>, där kompisarna kan ge fistbumps. ' +
+    'På Min sida kan du visa dina träningsdagar i viktkurvan.</p>' +
     '<p>I chatten kan du skriva, dela bilder och ge fistbumps. <strong>Bilder du delar i chatten kan hela gruppen se.</strong></p>' +
     '<h3>Det här är bara ditt</h3><p>På <strong>Min sida</strong> väljer du själv om du vill logga fettprocent, muskelmassa ' +
     'eller mått runt bröstkorg, midja och höft/rumpa. Du kan lägga in ett mått i taget, även en dag då du inte väger dig. ' +

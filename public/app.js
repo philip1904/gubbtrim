@@ -152,7 +152,10 @@ function render() {
   app.innerHTML = '<div class="app-shell">' + sidebar + '<main class="main"><div class="content">' + top + content +
     '</div></main><nav class="mobile-nav" aria-label="Appmeny">' + nav() + '</nav></div>';
   renderWorkout();
-  if (view === 'group') updateGroupCharts();
+  if (view === 'group') {
+    updateGroupCharts();
+    renderTrainingFeed();
+  }
   if (view === 'profile') {
     updateOwnChart();
     renderPersonal();
@@ -195,7 +198,7 @@ function startWeighinCard() {
   return '<section class="card group-card"><div class="section-head"><div><h2>Startinvägning</h2>' +
     '<p class="muted">' + (waiting ? 'På ' + esc(date) + ' väger du dig och registrerar din officiella startvikt här.' :
       'Registrera vikten du hade ' + esc(date) + '. Den blir startpunkten för din utmaning.') + '</p></div>' +
-    (waiting ? '' : action('log', 'Registrera startvikt', 'primary', 'log')) + '</div></section>';
+    (waiting ? '' : action('log-weight', 'Registrera startvikt', 'primary', 'log')) + '</div></section>';
 }
 
 function groupView() {
@@ -232,7 +235,7 @@ function groupView() {
     '<div class="graph-wrap" id="friends-chart"></div><div class="chart-note" id="friends-tip"></div>' +
     '<div class="play-controls" id="group-controls"></div></section>';
   return first + startWeighinCard() + '<div class="workout-slot" id="workout-card"></div>' +
-    hero + '<div class="graph-grid">' + charts + friends + '</div><div class="workout-slot" id="workout-standings"></div>';
+    hero + '<div id="training-feed"></div><div class="graph-grid">' + charts + friends + '</div><div class="workout-slot" id="workout-standings"></div>';
 }
 
 function renderWorkout() {
@@ -317,7 +320,10 @@ async function changeWorkout(actionName, movement = null, checked = null) {
     const result = await api.workout(id, actionName, prior.date, movement, checked);
     if (request === workoutRequest && group?.challenge.id === id) {
       workoutState = result;
-      if (result.stars > prior.stars) toast('Dagens guldstjärna är sparad!');
+      if (result.stars > prior.stars) {
+        toast('Dagens guldstjärna är sparad!');
+        void refreshTraining(true);
+      }
     }
   } catch (error) {
     toast(error.message || 'Dagens challenge kunde inte sparas.', true);
@@ -333,12 +339,23 @@ function latestOwn(key) {
   return key === 'weight' ? { value: group.own.start_kg, date: group.own.start_on ?? group.own.joined_on } : null;
 }
 
+function profileChart(startPending) {
+  return '<section class="card"><div class="section-head"><div><h2>Din utveckling</h2>' +
+    '<p class="muted">Dina exakta mätvärden</p></div>' + (startPending ? '' : metricTabs('own-metric', ownMetric)) + '</div>' +
+    '<label id="training-toggle" class="check-label"><input type="checkbox" data-show-training' +
+    (trainingVisible() ? ' checked' : '') + '>Visa träningsdagar</label>' +
+    '<div class="graph-wrap" id="own-chart"></div><div class="chart-note" id="own-tip"></div>' +
+    '<div id="training-day-detail" aria-live="polite"></div>' +
+    (startPending ? '' : '<div class="play-controls" id="own-controls"></div>') + '</section>';
+}
+
 function profileView() {
   const own = group.own;
   const workoutStars = '<div class="workout-slot" id="workout-stars"></div>';
   const personal = '<div id="personal-section"></div>';
   if (own.start_pending) return pageHeading('Min sida', 'Här följer du ditt eget mål.') +
-    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard()) + workoutStars + personal;
+    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard()) + workoutStars +
+    profileChart(true) + personal;
   const current = latestOwn('weight');
   const percent = weightRemaining(current.value, own.start_kg, own.target_kg);
   const latestFat = latestOwn('fat');
@@ -356,8 +373,6 @@ function profileView() {
     ...(latestMuscle ? [['Muskelmassa · Bara du', number(latestMuscle.value, 1) + ' kg', formatDay(latestMuscle.date)]] : []),
   ].map(([label, value, note]) => '<div class="metric"><small>' + esc(label) + '</small><strong>' + esc(value) +
     '</strong>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</div>').join('');
-  const graphHeading = '<div class="section-head"><div><h2>Din utveckling</h2><p class="muted">Dina exakta mätvärden</p></div>' +
-    metricTabs('own-metric', ownMetric) + '</div>';
   const history = own.entries.slice().reverse().map(entry => '<div class="history-row"><div><strong>' + formatDay(entry.date, true) +
     '</strong><span class="muted">' + [
       entry.weight !== null ? number(entry.weight, 1) + ' kg' : '',
@@ -369,8 +384,7 @@ function profileView() {
     completed ? '' : action('log', 'Logga', 'primary', 'log')) + workoutStars +
     '<section class="card ' + (completed ? 'final-card' : '') + '"><div class="section-head"><div><h2>' + caption +
     '</h2><p class="muted">' + esc(subtitle) + '</p></div></div><div class="metric-grid">' + metricsHtml +
-    '</div></section><section class="card">' + graphHeading +
-    '<div class="graph-wrap" id="own-chart"></div><div class="chart-note" id="own-tip"></div><div class="play-controls" id="own-controls"></div></section>' + personal +
+    '</div></section>' + profileChart(false) + personal +
     '<section class="card"><h2>Historik</h2><div class="history">' + (history || '<p class="muted">Dina registreringar visas här.</p>') + '</div></section>';
 }
 
@@ -403,21 +417,23 @@ function graph(target, spec) {
   if (!target) return;
   const { base, end, focusDate, selected = '', yLabel, empty, pick, cutoff } = spec;
   const all = spec.series.flatMap(series => series.points);
-  if (!all.length) {
+  const dateMarks = (spec.dateMarks ?? []).filter(mark => !cutoff || mark.date <= cutoff);
+  if (!all.length && !dateMarks.length) {
     target.innerHTML = '<div class="chart-empty">' + esc(empty) + '</div>';
     return;
   }
   const width = preferredChartWidth();
-  const height = spec.compact ? (width === 340 ? 150 : 190) : (width === 340 ? 208 : 240);
-  const left = 43, right = width - 18, top = 14, bottom = height - 31;
+  const trackHeight = dateMarks.length ? 23 : 0;
+  const height = (spec.compact ? (width === 340 ? 150 : 190) : (width === 340 ? 208 : 240)) + trackHeight;
+  const left = 43, right = width - 18, top = 14, bottom = height - 31 - trackHeight;
   const xStart = dateNumber(base), lastDay = dateNumber(end), xEnd = Math.max(xStart + 1, lastDay);
   const values = all.map(point => point.value);
   const high = Math.max(spec.max ?? -Infinity, ...values);
   const low = Math.min(spec.min ?? Infinity, ...values);
-  const { max, min, ticks: gridValues } = graphScale(low, high, spec.forceRange);
+  const { max, min, ticks: gridValues } = all.length ? graphScale(low, high, spec.forceRange) : { max: 1, min: 0, ticks: [] };
   const dx = day => left + (dateNumber(day) - xStart) / (xEnd - xStart) * (right - left);
   const dy = value => top + (max - value) / (max - min) * (bottom - top);
-  if (spec.goal !== undefined && spec.goal >= min && spec.goal <= max &&
+  if (all.length && spec.goal !== undefined && spec.goal >= min && spec.goal <= max &&
     gridValues.every(value => Math.abs(value - spec.goal) > (max - min) * .034)) gridValues.push(spec.goal);
   const grids = gridValues.map(value => '<line class="grid ' + (value === spec.goal ? 'goal' : '') + '" x1="' + left +
     '" y1="' + dy(value) + '" x2="' + right + '" y2="' + dy(value) + '"/><text class="axis-label" text-anchor="end" x="' +
@@ -443,10 +459,18 @@ function graph(target, spec) {
           dy(point.value) + '" r="10"/>';
       }).join('') + '</g>';
   }).join('');
+  const trainingTrack = dateMarks.length ? '<line class="training-track" x1="' + left + '" x2="' + right +
+    '" y1="' + (bottom + 14) + '" y2="' + (bottom + 14) + '"/>' + dateMarks.map(mark =>
+      '<circle class="training-mark" cx="' + dx(mark.date) + '" cy="' + (bottom + 14) + '" r="4"' +
+      ' tabindex="0" role="button" aria-pressed="' + (mark.date === spec.activeDateMark) +
+      '" data-training-day="' + esc(mark.date) + '" aria-label="' +
+      esc('Träning ' + formatDay(mark.date, true) + ', ' + mark.count + ' pass') + '"/>'
+    ).join('') : '';
   const markerX = focusDate ? dx(focusDate) : 0;
   target.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" role="group" aria-label="' + esc(spec.label) + '">' +
     grids + xTicks + '<line class="marker" x1="' + markerX + '" x2="' + markerX + '" y1="' + top + '" y2="' + bottom +
-    '" style="visibility:' + (focusDate ? 'visible' : 'hidden') + '"/>' + paths + '</svg>';
+    '" style="visibility:' + (focusDate ? 'visible' : 'hidden') + '"/>' + paths + trainingTrack + '</svg>' +
+    (!all.length ? '<p class="chart-note">' + esc(empty) + '</p>' : '');
   const svg = target.querySelector('svg');
   const marker = svg.querySelector('.marker');
   const select = point => {
@@ -458,6 +482,12 @@ function graph(target, spec) {
   };
   svg.addEventListener('keydown', event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    const day = event.target.dataset.trainingDay;
+    if (day) {
+      event.preventDefault();
+      spec.pickDateMark(day);
+      return;
+    }
     const index = event.target.dataset.hit;
     if (index === undefined) return;
     event.preventDefault();
@@ -467,11 +497,18 @@ function graph(target, spec) {
     if (event.target.dataset.hit !== undefined) select(pointDetails[Number(event.target.dataset.hit)]);
   });
   const pointFromPointer = event => {
-    if (!pointDetails.length) return;
     const rect = svg.getBoundingClientRect();
     const x = (event.clientX - rect.left) * width / rect.width;
     const y = (event.clientY - rect.top) * height / rect.height;
-    if (x < left - 12 || x > right + 12 || y > bottom + 12) return;
+    if (dateMarks.length && y > bottom + 3 && y < bottom + 25) {
+      if (event.type === 'pointerdown') {
+        const nearest = dateMarks.reduce((best, mark) =>
+          Math.abs(dx(mark.date) - x) < Math.abs(dx(best.date) - x) ? mark : best);
+        if (Math.abs(dx(nearest.date) - x) <= 16) spec.pickDateMark(nearest.date);
+      }
+      return;
+    }
+    if (!pointDetails.length || x < left - 12 || x > right + 12 || y > bottom + 12) return;
     const pool = spec.snapToSelected && selected ? pointDetails.filter(point => point.series.id === selected) : pointDetails;
     const distance = point => Math.abs(point.x - x) * 2 + Math.abs(point.y - y) * .25;
     const nearest = pool.reduce((best, point) => !best || distance(point) < distance(best) ? point : best, null);
@@ -604,24 +641,50 @@ function updateGroupCharts() {
   }
 }
 
+function ownChartRange() {
+  const { own } = group;
+  const range = { ...chartRange(), base: own.start_on ?? own.joined_on };
+  const training = trainingState?.own;
+  if ((own.start_pending || ownMetric === 'weight') && trainingVisible() && training?.length) {
+    if (training[0].date < range.base) range.base = training[0].date;
+    if (training.at(-1).date > range.end) range.end = training.at(-1).date;
+  }
+  return range;
+}
+
 function updateOwnChart() {
-  if (view !== 'profile' || !document.querySelector('#own-chart')) return;
-  const path = group.own.entries.filter(entry => entry[ownMetric] !== null)
+  const target = document.querySelector('#own-chart');
+  if (view !== 'profile' || !target) return;
+  const { start_pending: pending, start_kg: startWeight, entries } = group.own;
+  const weight = pending || ownMetric === 'weight';
+  const measure = weight ? metrics.weight : metrics[ownMetric];
+  const path = entries.filter(entry => entry[ownMetric] !== null)
     .map(entry => ({ date: entry.date, value: entry[ownMetric] }));
   const ownStart = group.own.start_on ?? group.own.joined_on;
-  if (ownMetric === 'weight' && !group.own.start_pending) path.unshift({ date: ownStart, value: group.own.start_kg });
-  const range = { ...chartRange(), base: ownStart };
-  const measure = metrics[ownMetric];
+  if (weight && !pending) path.unshift({ date: ownStart, value: startWeight });
+  const dateCounts = new Map();
+  if (weight && trainingVisible()) {
+    for (const pass of trainingState?.own ?? []) dateCounts.set(pass.date, (dateCounts.get(pass.date) ?? 0) + 1);
+  }
+  const dateMarks = Array.from(dateCounts, ([date, count]) => ({ date, count }));
+  const range = ownChartRange();
+  document.querySelector('#training-toggle').hidden = !weight;
   const tip = document.querySelector('#own-tip');
-  if (tip) tip.textContent = ownMetric === 'weight' ? 'Mållinjen visar din låsta målvikt.' : '';
-  const goal = ownMetric === 'weight' ? group.own.target_kg : undefined;
+  const goal = weight && !pending ? group.own.target_kg : undefined;
+  tip.textContent = weight && trainingVisible() && !trainingState ? (trainingError ? 'Träningsdagarna kunde inte hämtas.' :
+    'Hämtar träningsdagar …') : goal !== undefined ? 'Mållinjen visar din låsta målvikt.' : '';
   const pointLabel = point => number(point.value, 1) + ' ' + measure.unit;
-  graph(document.querySelector('#own-chart'), {
+  graph(target, {
     ...range, cutoff: ownPlaybackDate, focusDate: ownPlaybackDate, goal, min: goal, label: 'Din utveckling',
     series: [{ id: 'own', name: home.profile.name, color: colors[0], points: path }],
-    empty: 'Logga ett värde för att börja din kurva.', pointLabel, yLabel: value => number(value, 1),
-    pick: point => { if (tip) tip.textContent = pointLabel(point) + ' · ' + formatDay(point.date, true); },
+    empty: pending ? 'Viktkurvan visas efter din startinvägning.' : 'Logga ett värde för att börja din kurva.',
+    pointLabel, yLabel: value => number(value, 1),
+    pick: point => { tip.textContent = pointLabel(point) + ' · ' + formatDay(point.date, true); },
+    dateMarks, activeDateMark: trainingFocusDay, pickDateMark: showTrainingDay,
   });
+  const visibleDay = trainingFocusDay && dateCounts.has(trainingFocusDay) && (!ownPlaybackDate || trainingFocusDay <= ownPlaybackDate);
+  if (visibleDay) showTrainingDay(trainingFocusDay);
+  else document.querySelector('#training-day-detail').replaceChildren();
   controls(document.querySelector('#own-controls'), ownPlaybackDate, 'own', range);
 }
 
@@ -644,8 +707,7 @@ function stopPlayback() {
 
 function play(type) {
   stopPlayback();
-  const range = chartRange();
-  if (type === 'own') range.base = group.own.start_on ?? group.own.joined_on;
+  const range = type === 'own' ? ownChartRange() : chartRange();
   const min = dateNumber(range.base), end = dateNumber(range.end);
   const cursor = type === 'group' ? playbackDate : ownPlaybackDate;
   let day = cursor && cursor < range.end ? dateNumber(cursor) : min;
@@ -999,6 +1061,8 @@ async function loadGroup(id, initial = false) {
   const newGroup = group?.challenge.id !== id;
   group = await api.call('group', { challenge_id: id });
   if (newGroup) {
+    resetTraining();
+    ownMetric = 'weight';
     workoutState = null;
     ++workoutRequest;
   }
@@ -1016,12 +1080,16 @@ async function loadGroup(id, initial = false) {
   writeJson(groupIdKey, id);
   render();
   refreshWorkout();
+  void refreshTraining();
 }
 
 async function bootstrap(wanted) {
   const previous = home.profile?.id;
   home = await api.call('home');
-  if (home.profile?.id !== previous) resetPersonal();
+  if (home.profile?.id !== previous) {
+    resetPersonal();
+    resetTraining();
+  }
   const invite = new URL(location.href).searchParams.get('join');
   const choices = home.challenges.map(item => item.id);
   const stored = savedJson(groupIdKey, null);
@@ -1063,6 +1131,7 @@ async function handleForm(form) {
     return;
   }
   const values = new FormData(form);
+  if (kind === 'training') return saveTraining(form, values);
   if (kind === 'guide_seen') {
     await api.personal('guide_seen');
     home.profile.guide_seen = true;
@@ -1177,13 +1246,22 @@ function navigate(key) {
   stopPlayback();
   view = key;
   render();
+  if (key !== 'chat') void refreshTraining();
 }
 
 const actions = {
   group: () => navigate('group'),
   chat: () => navigate('chat'),
   profile: () => navigate('profile'),
-  log: () => showLog(),
+  log: showLogChoices,
+  'log-weight': () => showLog(),
+  'log-training': showTrainingForm,
+  'more-training': () => {
+    trainingExpanded = !trainingExpanded;
+    renderTrainingFeed();
+    document.querySelector('#training-feed [data-action="more-training"]')?.focus();
+  },
+  'retry-training': () => refreshTraining(true),
   'workout-accept': () => changeWorkout('accept'),
   'workout-decline': () => changeWorkout('decline'),
   install,
@@ -1257,6 +1335,8 @@ async function handleClick(button) {
   } else if (data.challenge) {
     dialog.close();
     await loadGroup(data.challenge, true);
+  } else if (data.trainingBump) {
+    await toggleTrainingBump(button);
   } else if (data.bump) {
     button.disabled = true;
     button.classList.add('pulse');
@@ -1349,6 +1429,18 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('change', async event => {
+  if (event.target.hasAttribute('data-show-training')) {
+    writeJson(trainingPreference(), event.target.checked);
+    ownPlaybackDate = null;
+    stopPlayback();
+    updateOwnChart();
+    if (event.target.checked) void refreshTraining();
+    return;
+  }
+  if (event.target.name === 'kind' && event.target.form?.dataset.form === 'training') {
+    syncTrainingFields(event.target.form);
+    return;
+  }
   if (event.target.dataset.workoutMovement) {
     await changeWorkout('check', Number(event.target.dataset.workoutMovement), event.target.checked);
     return;
@@ -1402,6 +1494,7 @@ async function tick(event) {
         render();
       }
     }
+    if (view !== 'chat') void refreshTraining();
     if (view === 'group' || (view === 'profile' &&
       (event?.type === 'visibilitychange' || workoutState?.date !== todayInSweden()))) {
       await refreshWorkout();

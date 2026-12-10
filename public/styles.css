@@ -319,3 +319,29 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .private-photo-row { justify-content: flex-start; text-align: left; }
 .weigh-tip ul { padding-inline-start: 20px; margin: 8px 0 0; }
 .weigh-tip li { margin-bottom: 4px; }
+
+.training-kinds, .training-cardio { border: 0; min-width: 0; margin: 0; padding: 0; }
+.training-kinds legend { margin-bottom: 5px; font-weight: 650; }
+.activity-options { display: flex; flex-wrap: wrap; gap: 7px; }
+.activity-options label { position: relative; }
+.activity-options label input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.activity-options label span { border: 1px solid var(--line); padding: 8px 11px; border-radius: 9px; }
+.activity-options label input:checked + span { background: var(--yellow); color: #172323; border-color: var(--yellow); }
+.activity-options label input:focus-visible + span { outline: 2px solid var(--mint); outline-offset: 3px; }
+
+.training-list { display: grid; list-style: none; padding: 0; margin: 0 0 7px; }
+.training-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 8px 0; border-top: 1px solid var(--line); }
+.training-list small { display: block; color: var(--muted); }
+.training-list .training-bump { min-width: 44px; padding: 5px 8px; }
+.training-list .training-bump[aria-pressed="true"], .training-own-bumps { color: var(--yellow); }
+.training-list .training-bump[aria-pressed="true"] { border-color: var(--yellow); }
+.workout-star-inline { color: var(--yellow); }
+
+#training-toggle { margin: 4px 0 8px; width: fit-content; }
+#training-toggle input { cursor: pointer; }
+.training-track { stroke: var(--line); stroke-width: 1; }
+.training-mark { fill: var(--yellow); cursor: pointer; }
+.training-mark:focus-visible, .training-mark[aria-pressed="true"] { stroke: var(--text); stroke-width: 2; }
+#training-day-detail:not(:empty) { background: #0c252c; border-radius: 9px; padding: 9px 12px; margin: 8px 0; }
+#training-day-detail ul { margin: 3px 0; padding-inline-start: 18px; }

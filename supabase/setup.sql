@@ -873,6 +873,157 @@ revoke all on function public.gubbtrim_personal(text,jsonb) from public, anon;
 grant execute on function gubbtrim_access.personal(text,jsonb) to authenticated;
 grant execute on function public.gubbtrim_personal(text,jsonb) to authenticated;
 
+create table gubbtrim.training_sessions (
+  challenge_id uuid not null,
+  id uuid not null default gen_random_uuid(),
+  profile_id uuid not null,
+  trained_on date not null check (isfinite(trained_on)),
+  kind text not null check (kind in ('crossfit', 'gym', 'walking', 'running', 'cycling', 'challenge')),
+  distance_km numeric(5,1) check (distance_km between 0.1 and 1000),
+  minutes smallint check (minutes between 1 and 1440),
+  workout_on date,
+  created_at timestamptz not null default now(),
+  primary key (challenge_id, id),
+  unique (challenge_id, profile_id, workout_on),
+  foreign key (challenge_id, profile_id) references gubbtrim.members on delete cascade,
+  foreign key (challenge_id, profile_id, workout_on) references gubbtrim.workout_progress on delete cascade,
+  check ((kind = 'challenge') = (workout_on is not null)),
+  check (workout_on is null or workout_on = trained_on),
+  check (kind in ('walking', 'running', 'cycling') or num_nonnulls(distance_km, minutes) = 0)
+);
+
+create index training_sessions_by_date
+  on gubbtrim.training_sessions(challenge_id, trained_on desc, created_at desc, id);
+
+create table gubbtrim.training_reactions (
+  challenge_id uuid not null,
+  session_id uuid not null,
+  profile_id uuid not null,
+  primary key (challenge_id, session_id, profile_id),
+  foreign key (challenge_id, session_id) references gubbtrim.training_sessions on delete cascade,
+  foreign key (challenge_id, profile_id) references gubbtrim.members on delete cascade
+);
+
+alter table gubbtrim.training_sessions enable row level security;
+alter table gubbtrim.training_reactions enable row level security;
+
+create function gubbtrim.record_workout_in_training() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  insert into gubbtrim.training_sessions(challenge_id, profile_id, trained_on, kind, workout_on, created_at)
+  values (new.challenge_id, new.profile_id, new.workout_on, 'challenge', new.workout_on, new.completed_at)
+  on conflict (challenge_id, profile_id, workout_on) do nothing;
+  return new;
+end
+$$;
+revoke all on function gubbtrim.record_workout_in_training() from public, anon, authenticated;
+
+create trigger gubbtrim_workout_training
+after insert or update of completed_at on gubbtrim.workout_progress
+for each row when (new.completed_at is not null)
+execute function gubbtrim.record_workout_in_training();
+
+insert into gubbtrim.training_sessions(challenge_id, profile_id, trained_on, kind, workout_on, created_at)
+select challenge_id, profile_id, workout_on, 'challenge', workout_on, completed_at
+from gubbtrim.workout_progress where completed_at is not null
+on conflict (challenge_id, profile_id, workout_on) do nothing;
+
+create function gubbtrim_access.training(p_action text, p_payload jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  me uuid := gubbtrim.current_profile();
+  group_id uuid := (p_payload->>'challenge_id')::uuid;
+  target_id uuid := (p_payload->>'id')::uuid;
+  joined date;
+  today date := gubbtrim.today();
+  end_day date;
+  training_day date;
+  activity text;
+  distance_value numeric;
+  minutes_value numeric;
+  active boolean;
+begin
+  if auth.uid() is null or me is null then
+    raise exception 'Logga in igen.';
+  end if;
+  select m.joined_on into joined from gubbtrim.members m where m.challenge_id = group_id and m.profile_id = me;
+  if not found then
+    raise exception 'Du behöver vara med i gruppen.';
+  end if;
+
+  case p_action
+  when 'read' then
+    return jsonb_build_object(
+      'joined_on', joined,
+      'feed', coalesce((
+        select jsonb_agg(jsonb_build_object('id', s.id, 'profile_id', s.profile_id, 'date', s.trained_on,
+          'kind', s.kind, 'km', s.distance_km, 'minutes', s.minutes, 'name', p.name, 'color', m.color,
+          'bumps', r.number, 'bumped', coalesce(r.mine, false)) order by s.trained_on desc, s.created_at desc, s.id)
+        from (select * from gubbtrim.training_sessions where challenge_id = group_id
+          order by trained_on desc, created_at desc, id limit 20) s
+        join gubbtrim.members m on m.challenge_id = s.challenge_id and m.profile_id = s.profile_id
+        join gubbtrim.profiles p on p.id = s.profile_id
+        cross join lateral (
+          select count(*) as number, bool_or(b.profile_id = me) as mine
+          from gubbtrim.training_reactions b where b.challenge_id = s.challenge_id and b.session_id = s.id
+        ) r
+      ), '[]'::jsonb),
+      'own', coalesce((
+        select jsonb_agg(jsonb_build_object('date', s.trained_on, 'kind', s.kind,
+          'km', s.distance_km, 'minutes', s.minutes) order by s.trained_on, s.created_at, s.id)
+        from gubbtrim.training_sessions s where s.challenge_id = group_id and s.profile_id = me
+      ), '[]'::jsonb));
+  when 'save' then
+    activity := p_payload->>'kind';
+    training_day := (p_payload->>'date')::date;
+    distance_value := (p_payload->>'km')::numeric;
+    minutes_value := (p_payload->>'minutes')::numeric;
+    if target_id is null or activity is null or activity not in ('crossfit', 'gym', 'walking', 'running', 'cycling')
+      or distance_value not between 0.1 and 1000 or distance_value <> round(distance_value, 1)
+      or minutes_value not between 1 and 1440 or minutes_value <> trunc(minutes_value)
+      or (activity in ('crossfit', 'gym') and num_nonnulls(distance_value, minutes_value) > 0) then
+      raise exception 'Kontrollera aktivitet, distans och tid.';
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended(group_id::text, 0));
+    if exists(select 1 from gubbtrim.training_sessions s where s.challenge_id = group_id and s.id = target_id
+      and s.profile_id = me and (s.kind, s.trained_on, s.distance_km, s.minutes)
+      is not distinct from (activity, training_day, distance_value, minutes_value)) then
+      return jsonb_build_object('ok', true);
+    end if;
+    select c.ends_on into strict end_day from gubbtrim.challenges c where c.id = group_id;
+    if today > end_day or training_day is null or training_day not between joined and today then
+      raise exception 'Välj ett datum från den dag du gick med till och med idag, medan utmaningen pågår.';
+    end if;
+    insert into gubbtrim.training_sessions(challenge_id, id, profile_id, trained_on, kind, distance_km, minutes)
+    values (group_id, target_id, me, training_day, activity, distance_value, minutes_value);
+  when 'react' then
+    active := (p_payload->>'active')::boolean;
+    if active is null or not exists(select 1 from gubbtrim.training_sessions s
+      where s.challenge_id = group_id and s.id = target_id and s.profile_id <> me) then
+      raise exception 'Välj ett träningspass från en kompis i gruppen.';
+    end if;
+    if active then
+      insert into gubbtrim.training_reactions values (group_id, target_id, me) on conflict do nothing;
+    else
+      delete from gubbtrim.training_reactions r where r.challenge_id = group_id
+        and r.session_id = target_id and r.profile_id = me;
+    end if;
+  else
+    raise exception 'Okänd åtgärd för träning.';
+  end case;
+  return jsonb_build_object('ok', true);
+end
+$$;
+
+create function public.gubbtrim_training(p_action text, p_payload jsonb) returns jsonb
+language sql security invoker set search_path = '' as $$
+  select gubbtrim_access.training(p_action, p_payload)
+$$;
+revoke all on function gubbtrim_access.training(text,jsonb) from public, anon;
+revoke all on function public.gubbtrim_training(text,jsonb) from public, anon;
+grant execute on function gubbtrim_access.training(text,jsonb) to authenticated;
+grant execute on function public.gubbtrim_training(text,jsonb) to authenticated;
+
 alter table gubbtrim.profiles enable row level security;
 alter table gubbtrim.devices enable row level security;
 alter table gubbtrim.challenges enable row level security;
