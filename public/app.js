@@ -48,6 +48,9 @@ let busyMessage = false;
 let refreshing = false;
 let groupFocusDate = null;
 let ownPlaybackDate = null;
+let workoutState = null;
+let workoutRequest = 0;
+let workoutBusy = false;
 
 const icons = {
   group: '<circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-14a3 3 0 0 1 0 6m5 8v-2a4 4 0 0 0-3-4"/>',
@@ -130,6 +133,7 @@ function render() {
   const content = view === 'chat' ? chatView() : view === 'profile' ? profileView() : groupView();
   app.innerHTML = '<div class="app-shell">' + sidebar + '<main class="main"><div class="content">' + top + content +
     '</div></main><nav class="mobile-nav" aria-label="Appmeny">' + nav() + '</nav></div>';
+  renderWorkout();
   if (view === 'group') updateGroupCharts();
   if (view === 'profile') updateOwnChart();
   if (view === 'chat') {
@@ -205,7 +209,86 @@ function groupView() {
     '<div class="series-toolbar"><div class="legend" id="legend"></div><div id="weight-switch"></div></div>' +
     '<div class="graph-wrap" id="friends-chart"></div><div class="chart-note" id="friends-tip"></div>' +
     '<div class="play-controls" id="group-controls"></div></section>';
-  return first + startWeighinCard() + hero + '<div class="graph-grid">' + charts + friends + '</div>';
+  return first + startWeighinCard() + '<div class="workout-slot" id="workout-card"></div>' +
+    hero + '<div class="graph-grid">' + charts + friends + '</div>';
+}
+
+function renderWorkout() {
+  const card = document.querySelector('#workout-card');
+  const stars = document.querySelector('#workout-stars');
+  const workout = workoutState;
+  if (stars) stars.innerHTML = workout?.enabled
+    ? '<section class="card workout-stars"><span class="workout-star" aria-hidden="true">★</span><div>' +
+      '<h2>Guldstjärnor</h2><p>' + number(workout.stars) +
+      (workout.stars === 1 ? ' avklarat pass' : ' avklarade pass') + '</p></div></section>'
+    : '';
+  if (!card) return;
+  if (!workout?.enabled || workout.status === 'closed') {
+    card.replaceChildren();
+    return;
+  }
+  const heading = '<div class="section-head"><div><h2 id="workout-title">Dagens challenge</h2>' +
+    '<p class="muted">' + esc(formatStartDay(workout.date)) + '</p></div></div>';
+  let contents;
+  if (workout.status === 'prompt') {
+    contents = '<p>Vill du vara med på dagens challenge?</p><div class="form-actions workout-actions">' +
+      action('workout-accept', 'Ja, jag är med', 'primary') + action('workout-decline', 'Nej, jag hoppar över', 'quiet') +
+      '</div>';
+  } else if (workout.status === 'declined') {
+    contents = '<p class="muted">Du har hoppat över dagens pass.</p><div class="workout-actions">' +
+      action('workout-accept', 'Var med ändå', 'quiet') + '</div>';
+  } else {
+    const completed = workout.status === 'complete';
+    const done = movement => (workout.checked & (1 << (movement.id - 1))) !== 0;
+    const movements = workout.movements ?? [];
+    contents = completed
+      ? '<p class="workout-result"><span aria-hidden="true">★</span> Klart! Du fick en guldstjärna.</p>'
+      : '<p class="muted">' + movements.filter(done).length + ' av 5 klara</p>';
+    contents += '<div class="workout-movements">' + movements.map(movement =>
+      '<label class="workout-movement"><input type="checkbox" data-workout-movement="' + esc(movement.id) +
+      '"' + (done(movement) ? ' checked' : '') + (completed ? ' disabled' : '') + '><span><strong>' +
+      esc(movement.title) + '</strong>' + (movement.hint ? '<small>' + esc(movement.hint) + '</small>' : '') +
+      '</span><span class="workout-dose">' + esc(movement.amount) + '</span></label>').join('') + '</div>';
+  }
+  card.innerHTML = '<section class="card workout-panel" aria-labelledby="workout-title">' + heading + contents + '</section>';
+}
+
+async function refreshWorkout() {
+  const id = group?.challenge.id;
+  if (!id || api.demo || workoutBusy) return;
+  const request = ++workoutRequest;
+  try {
+    const result = await api.workout(id);
+    if (request === workoutRequest && group?.challenge.id === id &&
+      JSON.stringify(result) !== JSON.stringify(workoutState)) {
+      workoutState = result;
+      renderWorkout();
+    }
+  } catch {
+    // Keep the weight challenge usable when its optional workout feature is unavailable.
+  }
+}
+
+async function changeWorkout(actionName, movement = null, checked = null) {
+  const id = group?.challenge.id;
+  if (!id || !workoutState?.date || workoutBusy) return;
+  workoutBusy = true;
+  const request = ++workoutRequest;
+  const prior = workoutState;
+  const controls = document.querySelectorAll('#workout-card button, #workout-card input');
+  for (const control of controls) control.disabled = true;
+  try {
+    const result = await api.workout(id, actionName, prior.date, movement, checked);
+    if (request === workoutRequest && group?.challenge.id === id) {
+      workoutState = result;
+      if (result.stars > prior.stars) toast('Dagens guldstjärna är sparad!');
+    }
+  } catch (error) {
+    toast(error.message || 'Dagens challenge kunde inte sparas.', true);
+  } finally {
+    workoutBusy = false;
+    renderWorkout();
+  }
 }
 
 function latestOwn(key) {
@@ -216,8 +299,9 @@ function latestOwn(key) {
 
 function profileView() {
   const own = group.own;
+  const workoutStars = '<div class="workout-slot" id="workout-stars"></div>';
   if (own.start_pending) return pageHeading('Min sida', 'Här följer du ditt eget mål.') +
-    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard());
+    (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard()) + workoutStars;
   const current = latestOwn('weight');
   const percent = weightRemaining(current.value, own.start_kg, own.target_kg);
   const latestFat = latestOwn('fat');
@@ -245,7 +329,7 @@ function profileView() {
     ].filter(Boolean).map(esc).join(' · ') + '</span></div>' + (completed ? '' :
       '<button class="btn quiet" type="button" data-edit="' + esc(entry.date) + '">Rätta</button>') + '</div>').join('');
   return pageHeading('Min sida', 'Hej ' + home.profile.name + '. Här följer du ditt eget mål.',
-    completed ? '' : action('log', 'Logga', 'primary', 'log')) +
+    completed ? '' : action('log', 'Logga', 'primary', 'log')) + workoutStars +
     '<section class="card ' + (completed ? 'final-card' : '') + '"><div class="section-head"><div><h2>' + caption +
     '</h2><p class="muted">' + esc(subtitle) + '</p></div></div><div class="metric-grid">' + metricsHtml +
     '</div></section><section class="card">' + graphHeading +
@@ -875,7 +959,12 @@ function clearInvite() {
 
 async function loadGroup(id, initial = false) {
   stopPlayback();
+  const newGroup = group?.challenge.id !== id;
   group = await api.call('group', { challenge_id: id });
+  if (newGroup) {
+    workoutState = null;
+    ++workoutRequest;
+  }
   if (initial) {
     view = 'group';
     highlight = '';
@@ -889,6 +978,7 @@ async function loadGroup(id, initial = false) {
   }
   writeJson(groupIdKey, id);
   render();
+  refreshWorkout();
 }
 
 async function bootstrap(wanted) {
@@ -900,6 +990,8 @@ async function bootstrap(wanted) {
   if (chosen) await loadGroup(chosen, true);
   else {
     group = null;
+    workoutState = null;
+    ++workoutRequest;
     render();
   }
   if (invite && !choices.includes(invite) && !wanted) showLogin('join');
@@ -1012,6 +1104,8 @@ const actions = {
   chat: () => navigate('chat'),
   profile: () => navigate('profile'),
   log: () => showLog(),
+  'workout-accept': () => changeWorkout('accept'),
+  'workout-decline': () => changeWorkout('decline'),
   install,
   invite: showInvite,
   menu: showMenu,
@@ -1161,6 +1255,10 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('change', async event => {
+  if (event.target.dataset.workoutMovement) {
+    await changeWorkout('check', Number(event.target.dataset.workoutMovement), event.target.checked);
+    return;
+  }
   if (event.target.name === 'invite_code' && event.target.form?.dataset.form === 'join') {
     syncInviteSchedule(event.target.form);
   }
@@ -1188,7 +1286,7 @@ window.addEventListener('beforeinstallprompt', event => {
   installPrompt = event;
 });
 
-async function tick() {
+async function tick(event) {
   if (refreshing || document.hidden || !group || !home.profile || dialog.open || playbackTimer) return;
   refreshing = true;
   try {
@@ -1204,6 +1302,9 @@ async function tick() {
         group = updated;
         render();
       }
+    }
+    if (view !== 'chat' && (event?.type === 'visibilitychange' || workoutState?.date !== todayInSweden())) {
+      await refreshWorkout();
     }
   } catch {
     // Keep the latest loaded view available during brief connection interruptions.

@@ -216,6 +216,16 @@ class SupabaseGubbtrim {
     });
   }
 
+  async workout(challengeId, action = 'state', date = null, movement = null, checked = null) {
+    const session = await this.ensureSession();
+    if (!session) throw new Error('Logga in igen.');
+    return this.request('/rest/v1/rpc/gubbtrim_workout', {
+      method: 'POST', token: session.access_token, body: {
+        p_challenge_id: challengeId, p_action: action, p_workout_on: date, p_movement: movement, p_checked: checked,
+      },
+    });
+  }
+
   async photo(path) {
     if (this.photoUrls.has(path)) return this.photoUrls.get(path);
     const session = await this.ensureSession();

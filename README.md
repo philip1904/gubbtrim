@@ -23,3 +23,7 @@ Om du har källkoden kan du bygga en separat lokal demo med `node scripts/make-d
 - Gruppen ser varje medlems låsta startvikt, målvikt, senaste vikt och förändring. Viktgrafen växlar mellan kg och andelen av det egna målet som är kvar. Fett och muskelmassa visas i gruppen som förändring från första registreringen. De exakta värdena för fett och muskler visas under Min sida.
 - Gruppkurvan publiceras vid en veckoavstämning när minst tre medlemmar har ändrat en viktregistrering sedan förra publiceringen. Avstämningen visas när appen öppnas efter periodens slut. Sista möjliga avstämningen gäller hela slutdagen och följer samma regel. Viktnedgången är gruppens samlade faktiska viktförändring. Kvarvarande kilo summeras upp till varje persons mål. Båda siffrorna avrundas till hela kilo och procenten bygger på de avrundade gruppvärdena.
 - Appen använder den senaste registrerade vikten till och med slutdatum i deltagarens slutkort. Gruppen ser sin senaste publicerade avstämning. Chatt och fistbumps fortsätter fungera efter slutdatumet.
+
+## Dagens challenge
+
+Träningspass är tillgängliga måndag, onsdag och fredag i grupper som har funktionen aktiverad. Första gången någon tackar ja på en passdag lottar servern en övning från varje kategori och lägger till två minuters planka. Övningar som dragits mer sällan får större chans i nästa lottning. Deltagarnas checklistor är personliga och sparas löpande. Alla fem avklarade moment ger en guldstjärna på Min sida.

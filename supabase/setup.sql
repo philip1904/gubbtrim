@@ -556,6 +556,184 @@ revoke all on function public.gubbtrim_invite_schedule(uuid,text) from public;
 grant execute on function gubbtrim_access.invite_schedule(uuid,text) to anon, authenticated;
 grant execute on function public.gubbtrim_invite_schedule(uuid,text) to anon, authenticated;
 
+-- Optional workouts belong to a challenge and use their own records.
+create table gubbtrim.workout_groups (
+  challenge_id uuid primary key references gubbtrim.challenges(id) on delete cascade
+);
+
+create table gubbtrim.workout_days (
+  challenge_id uuid not null references gubbtrim.workout_groups(challenge_id) on delete cascade,
+  workout_on date not null,
+  movements jsonb not null check (jsonb_array_length(movements) = 5),
+  primary key (challenge_id, workout_on)
+);
+
+create table gubbtrim.workout_progress (
+  challenge_id uuid not null references gubbtrim.workout_groups(challenge_id) on delete cascade,
+  profile_id uuid not null,
+  workout_on date not null,
+  participates boolean not null,
+  checked smallint not null default 0 check (checked between 0 and 31),
+  completed_at timestamptz,
+  primary key (challenge_id, profile_id, workout_on),
+  foreign key (challenge_id, profile_id) references gubbtrim.members on delete cascade,
+  check (participates or checked = 0),
+  check ((completed_at is not null) = (checked = 31))
+);
+
+alter table gubbtrim.workout_groups enable row level security;
+alter table gubbtrim.workout_days enable row level security;
+alter table gubbtrim.workout_progress enable row level security;
+
+create function gubbtrim.draw_workout(p_challenge_id uuid, p_workout_on date) returns void
+language sql set search_path = '' as $$
+  with catalog(category, exercise, title, amount, hint) as (
+    values
+      (1, 'leg_raises', 'Leg raises over object', '20 reps', null),
+      (1, 'situps', 'Situps', '30 reps', null),
+      (1, 'v_ups', 'V-ups', '20 reps', null),
+      (2, 'air_squats', 'Air squats', '30 reps', null),
+      (2, 'lunges', 'Utfall', '30 reps totalt', null),
+      (2, 'complex', 'Complex', '20 complex', 'Ett complex är två utfall och en air squat.'),
+      (3, 'pushups', 'Pushups', '30 reps', null),
+      (3, 'dips', 'Dips', '20 reps', null),
+      (3, 'pike_pushups', 'Pike pushups', '10 reps', null),
+      (4, 'burpees', 'Burpees', '20 reps', null),
+      (4, 'wall_sit', 'Jägarvila', '1 minut', null),
+      (4, 'split_squats', 'Bulgarian split squat', '30 reps', '15 repetitioner per ben.')
+  ), history as (
+    select item->>'exercise' as exercise, count(*)::int as uses
+    from gubbtrim.workout_days d
+    cross join lateral jsonb_array_elements(d.movements) item
+    where d.challenge_id = p_challenge_id and d.workout_on < p_workout_on
+    group by item->>'exercise'
+  ), candidates as materialized (
+    select catalog.*, coalesce(history.uses, 0) as uses, extensions.gen_random_bytes(4) as draw
+    from catalog left join history using (exercise)
+  ), weighted as (
+    select candidates.*, power(max(uses) over (partition by category) - uses + 1, 2) as weight
+    from candidates
+  ), selected as (
+    select distinct on (category) category, exercise, title, amount, hint
+    from weighted
+    -- An exponential draw gives every exercise a chance and favors those used less often.
+    order by category, -ln((1.0 + get_byte(draw, 0)::bigint * 16777216 +
+      get_byte(draw, 1) * 65536 + get_byte(draw, 2) * 256 + get_byte(draw, 3)) / 4294967297.0) / weight
+  ), movements as (
+    select * from selected
+    union all select 5, 'plank', 'Planka', '2 minuter', null
+  )
+  insert into gubbtrim.workout_days(challenge_id, workout_on, movements)
+  select p_challenge_id, p_workout_on, jsonb_agg(
+    jsonb_build_object('id', category, 'exercise', exercise, 'title', title, 'amount', amount, 'hint', hint)
+    order by category)
+  from movements
+  on conflict (challenge_id, workout_on) do nothing;
+$$;
+revoke all on function gubbtrim.draw_workout(uuid,date) from public, anon, authenticated;
+
+create function gubbtrim_access.workout(
+  p_challenge_id uuid, p_action text, p_workout_on date, p_movement int, p_checked boolean
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  me uuid := gubbtrim.current_profile();
+  today date := gubbtrim.today();
+  active_day boolean;
+  progress gubbtrim.workout_progress%rowtype;
+  current_status text := 'closed';
+  stars int;
+  mask int;
+begin
+  if me is null or not exists (
+    select 1 from gubbtrim.members m where m.challenge_id = p_challenge_id and m.profile_id = me
+  ) then
+    raise exception 'Du behöver vara med i gruppen.';
+  end if;
+  if p_action is null or p_action not in ('state', 'accept', 'decline', 'check') then
+    raise exception 'Okänd åtgärd för dagens challenge.';
+  end if;
+  select today between c.started_on and c.ends_on and extract(isodow from today) in (1, 3, 5)
+    into active_day
+    from gubbtrim.challenges c
+    join gubbtrim.workout_groups w on w.challenge_id = c.id
+    where c.id = p_challenge_id;
+  if not found then
+    return jsonb_build_object('enabled', false, 'date', today);
+  end if;
+  if p_action <> 'state' and (not active_day or p_workout_on is distinct from today) then
+    raise exception 'Dagens pass har ändrats. Öppna dagens challenge på nytt.';
+  end if;
+  if active_day then
+    if p_action = 'accept' then
+      perform pg_advisory_xact_lock(hashtextextended(p_challenge_id::text || '/' || today::text, 70));
+      if not exists (
+        select 1 from gubbtrim.workout_days d where d.challenge_id = p_challenge_id and d.workout_on = today
+      ) then
+        perform gubbtrim.draw_workout(p_challenge_id, today);
+      end if;
+      insert into gubbtrim.workout_progress(challenge_id, profile_id, workout_on, participates)
+        values (p_challenge_id, me, today, true)
+        on conflict (challenge_id, profile_id, workout_on) do update set participates = true;
+    elsif p_action = 'decline' then
+      insert into gubbtrim.workout_progress(challenge_id, profile_id, workout_on, participates)
+        values (p_challenge_id, me, today, false)
+        on conflict (challenge_id, profile_id, workout_on) do nothing;
+    elsif p_action = 'check' then
+      select * into progress from gubbtrim.workout_progress
+        where challenge_id = p_challenge_id and profile_id = me and workout_on = today
+        for update;
+      if not found or not progress.participates then
+        raise exception 'Tacka ja till dagens challenge först.';
+      end if;
+      if p_movement is null or p_movement not between 1 and 5 or p_checked is null then
+        raise exception 'Välj ett av dagens fem moment.';
+      end if;
+      if progress.completed_at is null then
+        mask := 1 << (p_movement - 1);
+        mask := case when p_checked then progress.checked | mask else progress.checked & ~mask end;
+        update gubbtrim.workout_progress
+          set checked = mask, completed_at = case when mask = 31 then now() end
+          where challenge_id = p_challenge_id and profile_id = me and workout_on = today;
+      end if;
+    end if;
+
+    select * into progress from gubbtrim.workout_progress
+      where challenge_id = p_challenge_id and profile_id = me and workout_on = today;
+    current_status := case
+      when not found then 'prompt'
+      when progress.completed_at is not null then 'complete'
+      when progress.participates then 'accepted'
+      else 'declined'
+    end;
+  end if;
+  select count(*)::int into stars
+    from gubbtrim.workout_progress where challenge_id = p_challenge_id and profile_id = me
+      and completed_at is not null;
+  return jsonb_build_object(
+    'enabled', true, 'date', today, 'status', current_status, 'stars', stars,
+    'checked', coalesce(progress.checked, 0),
+    'movements', case when progress.participates then (
+      select jsonb_agg(item - 'exercise' order by (item->>'id')::int)
+      from gubbtrim.workout_days d
+      cross join lateral jsonb_array_elements(d.movements) item
+      where d.challenge_id = p_challenge_id and d.workout_on = today
+    ) end
+  );
+end
+$$;
+
+create function public.gubbtrim_workout(
+  p_challenge_id uuid, p_action text, p_workout_on date, p_movement int, p_checked boolean
+) returns jsonb
+language sql security invoker set search_path = '' as $$
+  select gubbtrim_access.workout(p_challenge_id, p_action, p_workout_on, p_movement, p_checked)
+$$;
+revoke all on function gubbtrim_access.workout(uuid,text,date,int,boolean) from public, anon;
+revoke all on function public.gubbtrim_workout(uuid,text,date,int,boolean) from public, anon;
+grant execute on function gubbtrim_access.workout(uuid,text,date,int,boolean) to authenticated;
+grant execute on function public.gubbtrim_workout(uuid,text,date,int,boolean) to authenticated;
+
 alter table gubbtrim.profiles enable row level security;
 alter table gubbtrim.devices enable row level security;
 alter table gubbtrim.challenges enable row level security;
