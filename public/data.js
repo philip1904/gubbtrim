@@ -330,11 +330,13 @@ function seedDemo() {
   };
 }
 
-function demoSeries(member) {
+function demoSeries(member, group) {
+  if (member.start_kg === null) return { weight: [], weight_kg: [] };
+  const start = group.require_start_weighin ? group.started_on : member.joined_on;
   return {
-    weight: [{ date: member.joined_on, value: 100 }, ...member.entries.filter(entry => entry.weight !== null)
+    weight: [{ date: start, value: 100 }, ...member.entries.filter(entry => entry.weight !== null)
       .map(entry => ({ date: entry.date, value: weightRemaining(entry.weight, member.start_kg, member.target_kg) }))],
-    weight_kg: [{ date: member.joined_on, value: member.start_kg }, ...member.entries.filter(entry => entry.weight !== null)
+    weight_kg: [{ date: start, value: member.start_kg }, ...member.entries.filter(entry => entry.weight !== null)
       .map(entry => ({ date: entry.date, value: entry.weight }))],
 
   };
@@ -344,7 +346,7 @@ function demoSnapshot(group, today) {
   const cutoff = today > group.ends_on ? group.ends_on : addDays(startOfWeek(today), -1);
   const last = group.snapshots.at(-1)?.date ?? addDays(group.started_on, -1);
   if (cutoff <= last) return;
-  const available = group.members.filter(member => member.joined_on <= cutoff);
+  const available = group.members.filter(member => member.joined_on <= cutoff && member.start_kg !== null);
   if (available.filter(member => member.entries.some(entry =>
     entry.weight !== null && entry.changed > last && entry.changed <= cutoff && entry.date <= cutoff)).length < 3) return;
   let goal = 0;
@@ -375,6 +377,15 @@ class DemoGubbtrim {
     return store;
   }
 
+  async inviteSchedule(challengeId, code) {
+    const group = this.read().groups.find(item =>
+      (challengeId || code) && (!challengeId || item.id === challengeId) &&
+      (!code || compactCode(item.invite_code) === compactCode(code)));
+    if (!group) return null;
+    return { today: todayInSweden(), title: code ? group.title : null, started_on: group.started_on,
+      start_on: group.require_start_weighin ? group.started_on : null, ends_on: group.ends_on };
+  }
+
   async call(action, payload = {}) {
     const store = this.read();
     const today = todayInSweden();
@@ -401,12 +412,16 @@ class DemoGubbtrim {
     }
     let group = store.groups.find(item => item.id === payload.challenge_id);
     if (action === 'join' || action === 'create') {
-      if (!(payload.start_kg > payload.target_kg)) throw new Error('Välj en målvikt som är lägre än startvikten.');
+      const starts = payload.started_on ?? today;
+      const deferred = action === 'create' && starts > today;
+      if (!deferred && !(payload.start_kg > payload.target_kg)) throw new Error('Välj en målvikt som är lägre än startvikten.');
       let newCode;
       if (action === 'join') {
         group = store.groups.find(item => compactCode(item.invite_code) === compactCode(payload.invite_code)
           && (!payload.challenge_id || item.id === payload.challenge_id));
         if (!group || group.ends_on < today) throw new Error('Gruppen hittades inte eller har avslutats.');
+        if (group.require_start_weighin && (today < group.started_on || payload.start_measured_on !== group.started_on))
+          throw new Error('Ange vikten från utmaningens startdag.');
       }
       if (!profile) {
         profile = { id: randomId(), name: payload.name, recovery: randomHex(16) };
@@ -414,14 +429,15 @@ class DemoGubbtrim {
         newCode = profile.recovery;
       }
       if (action === 'create') {
-        if (payload.ends_on < today) throw new Error('Välj dagens datum eller ett framtida slutdatum.');
+        if (starts < today || payload.ends_on < starts) throw new Error('Välj ett giltigt startdatum och ett slutdatum på eller efter starten.');
         group = { id: randomId(), title: payload.title, owner_id: profile.id, invite_code: randomHex(8).toUpperCase(),
-          started_on: today, ends_on: payload.ends_on, members: [], messages: [], snapshots: [], bumps: [] };
+          started_on: starts, require_start_weighin: !!payload.started_on, ends_on: payload.ends_on,
+          members: [], messages: [], snapshots: [], bumps: [] };
         store.groups.push(group);
       }
       if (!group.members.some(item => item.id === profile.id)) group.members.push({
         id: profile.id, name: profile.name, color: group.members.length, joined_on: today,
-        start_kg: payload.start_kg, target_kg: payload.target_kg, entries: [],
+        start_kg: deferred ? null : payload.start_kg, target_kg: deferred ? null : payload.target_kg, entries: [],
       });
       save();
       writeJson(demoSessionKey, profile.id);
@@ -435,19 +451,29 @@ class DemoGubbtrim {
     }
     const member = group?.members.find(item => item.id === profile.id);
     if (!member) throw new Error('Du behöver vara med i gruppen.');
+    if (action === 'start_weighin') {
+      if (member.start_kg !== null) throw new Error('Din startvikt är redan låst.');
+      if (today < group.started_on || today > group.ends_on) throw new Error('Registrera startvikten under utmaningen.');
+      if (!(payload.start_kg > payload.target_kg) || payload.target_kg === null)
+        throw new Error('Fyll i startvikt och en lägre målvikt.');
+      member.start_kg = payload.start_kg;
+      member.target_kg = payload.target_kg;
+    }
     if (action === 'group') {
-      const { id, title, started_on, ends_on, owner_id, invite_code, snapshots, members, bumps } = group;
+      const { id, title, started_on, ends_on, owner_id, invite_code, require_start_weighin, snapshots, members, bumps } = group;
       const snapshotCount = snapshots.length;
       demoSnapshot(group, today);
       if (snapshots.length !== snapshotCount) save();
       return {
-        challenge: { id, title, started_on, ends_on, owner_id, invite_code }, snapshots,
-        own: { start_kg: member.start_kg, target_kg: member.target_kg, joined_on: member.joined_on, entries: member.entries },
+        challenge: { id, title, started_on, ends_on, owner_id, invite_code, require_start_weighin }, snapshots,
+        own: { start_kg: member.start_kg, target_kg: member.target_kg, start_pending: member.start_kg === null,
+          start_on: require_start_weighin ? started_on : member.joined_on,
+          joined_on: member.joined_on < started_on ? started_on : member.joined_on, entries: member.entries },
         members: members.map(current => ({
           id: current.id, name: current.name, color: current.color, joined_on: current.joined_on,
-          start_kg: current.start_kg, target_kg: current.target_kg,
+          start_kg: current.start_kg, target_kg: current.target_kg, start_pending: current.start_kg === null,
           bumped: bumps.some(bump => bump.from === profile.id && bump.to === current.id && bump.date === today),
-          series: demoSeries(current),
+          series: demoSeries(current, group),
         })),
         received: bumps.filter(bump => bump.to === profile.id && bump.date === today)
           .map(bump => members.find(person => person.id === bump.from).name),
@@ -459,13 +485,15 @@ class DemoGubbtrim {
         reactions: message.reactions.map(id => ({ id, name: group.members.find(item => item.id === id).name })) };
     });
     if (action === 'entry') {
-      if (group.ends_on < today || payload.date < member.joined_on || payload.date > today)
+      if (member.start_kg === null || group.ends_on < today || payload.date < group.started_on ||
+        payload.date < member.joined_on || payload.date > today)
         throw new Error('Välj en dag under utmaningen fram till idag.');
       const entry = { date: payload.date, weight: payload.weight, fat: payload.fat, muscle: payload.muscle, changed: today };
       member.entries = member.entries.filter(item => item.date !== entry.date).concat(entry).sort((a, b) => a.date.localeCompare(b.date));
     }
     if (action === 'end_date') {
-      if (profile.id !== group.owner_id || group.ends_on < today || payload.ends_on < today)
+      if (profile.id !== group.owner_id || group.ends_on < today ||
+        payload.ends_on < today || payload.ends_on < group.started_on)
         throw new Error('Välj dagens datum eller ett framtida slutdatum.');
       group.ends_on = payload.ends_on;
     }

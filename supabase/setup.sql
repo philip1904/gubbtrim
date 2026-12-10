@@ -28,12 +28,16 @@ create table gubbtrim.members (
   challenge_id uuid not null references gubbtrim.challenges(id) on delete cascade,
   profile_id uuid not null references gubbtrim.profiles(id),
   joined_on date not null,
-  start_kg numeric(5,1) not null check (start_kg between 20 and 500),
-  target_kg numeric(5,1) not null check (target_kg between 20 and 500 and target_kg < start_kg),
+  start_kg numeric(5,1) check (start_kg between 20 and 500),
+  target_kg numeric(5,1) check (target_kg between 20 and 500 and target_kg < start_kg),
   color integer not null check (color >= 0),
   start_confirmed_on date,
   previous_start_kg numeric(5,1),
   previous_target_kg numeric(5,1),
+  constraint members_baseline_check check (
+    num_nonnulls(start_kg, target_kg) = 2 or
+    (start_kg is null and target_kg is null and start_confirmed_on is null)
+  ),
   primary key (challenge_id, profile_id)
 );
 create index members_by_profile on gubbtrim.members(profile_id);
@@ -267,6 +271,9 @@ declare
   challenge gubbtrim.challenges%rowtype;
   member gubbtrim.members%rowtype;
   new_date date;
+  challenge_start date;
+  scheduled boolean;
+  defer_weighin boolean;
   start_kg numeric(5,1);
   target_kg numeric(5,1);
   weight numeric(5,1);
@@ -325,20 +332,29 @@ begin
     return jsonb_build_object('recovery_code', code);
   end if;
   if p_action in ('create', 'join') then
-    start_kg := (p_payload->>'start_kg')::numeric;
-    target_kg := (p_payload->>'target_kg')::numeric;
-    if start_kg is null or target_kg is null or start_kg not between 20 and 500
-      or target_kg not between 20 and 500 or target_kg >= start_kg then
-      raise exception 'Fyll i startvikt och en lägre målvikt.';
+    scheduled := p_action = 'create' and p_payload->>'started_on' is not null;
+    challenge_start := case when scheduled then (p_payload->>'started_on')::date else today end;
+    defer_weighin := p_action = 'create' and challenge_start > today;
+    if not defer_weighin then
+      start_kg := (p_payload->>'start_kg')::numeric;
+      target_kg := (p_payload->>'target_kg')::numeric;
+      if start_kg is null or target_kg is null or start_kg not between 20 and 500
+        or target_kg not between 20 and 500 or target_kg >= start_kg then
+        raise exception 'Fyll i startvikt och en lägre målvikt.';
+      end if;
     end if;
     if p_action = 'create' then
       name_value := btrim(coalesce(p_payload->>'title', ''));
       new_date := (p_payload->>'ends_on')::date;
-      if char_length(name_value) not between 1 and 48 or new_date is null or new_date < today then
-        raise exception 'Välj ett namn och ett giltigt slutdatum.';
+      if char_length(name_value) not between 1 and 48 then
+        raise exception 'Fyll i utmaningens namn.';
       end if;
-      insert into gubbtrim.challenges(owner_id, title, started_on, ends_on)
-        values (me, name_value, today, new_date) returning id into challenge_id;
+      if not isfinite(challenge_start) or challenge_start < today or new_date is null
+        or not isfinite(new_date) or new_date < challenge_start then
+        raise exception 'Välj ett startdatum från idag och ett slutdatum på eller efter starten.';
+      end if;
+      insert into gubbtrim.challenges(owner_id, title, started_on, ends_on, require_start_weighin)
+        values (me, name_value, challenge_start, new_date, scheduled) returning id into challenge_id;
     else
       select c.id into challenge_id from gubbtrim.challenges c
       where c.invite_code = upper(regexp_replace(coalesce(p_payload->>'invite_code', ''), '[[:space:]-]', '', 'g'))
@@ -355,7 +371,7 @@ begin
     if challenge.ends_on < today then
       raise exception 'Utmaningen har avslutats.';
     end if;
-    if challenge.require_start_weighin then
+    if p_action = 'join' and challenge.require_start_weighin then
       if today < challenge.started_on then
         raise exception 'Anmälan öppnar %. Väg dig på startdagen.', to_char(challenge.started_on, 'DD/MM');
       end if;
@@ -365,7 +381,7 @@ begin
     end if;
     insert into gubbtrim.members(challenge_id, profile_id, joined_on, start_kg, target_kg, color, start_confirmed_on)
     select gubbtrim_api.challenge_id, me, today, gubbtrim_api.start_kg, gubbtrim_api.target_kg, count(*)::integer,
-      case when challenge.require_start_weighin then today end
+      case when challenge.require_start_weighin and not defer_weighin then today end
     from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id;
     return jsonb_build_object('challenge_id', challenge_id, 'recovery_code', code);
   end if;
@@ -394,7 +410,7 @@ begin
     select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
     new_date := (p_payload->>'ends_on')::date;
     if challenge.owner_id <> me or challenge.ends_on < today or new_date is null
-      or new_date < greatest(today, challenge.started_on) then
+      or not isfinite(new_date) or new_date < greatest(today, challenge.started_on) then
       raise exception 'Gruppens administratör kan välja ett framtida slutdatum eller dagens datum.';
     end if;
     update gubbtrim.challenges set ends_on = new_date where id = challenge_id;
@@ -411,8 +427,8 @@ begin
     end if;
     start_kg := (p_payload->>'start_kg')::numeric;
     target_kg := coalesce((p_payload->>'target_kg')::numeric, member.target_kg);
-    if start_kg is null or start_kg not between 20 and 500 or target_kg not between 20 and 500
-      or target_kg >= start_kg then
+    if start_kg is null or start_kg not between 20 and 500 or target_kg is null
+      or target_kg not between 20 and 500 or target_kg >= start_kg then
       raise exception 'Fyll i startvikt och en lägre målvikt.';
     end if;
     if target_kg <> member.target_kg and member.target_kg < start_kg then
@@ -536,8 +552,9 @@ grant execute on function public.gubbtrim_image_access(text,boolean) to authenti
 -- An invitation link can display its start date before an account exists.
 create function gubbtrim_access.invite_schedule(p_challenge_id uuid, p_invite_code text) returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('today', gubbtrim.today(),
-    'start_on', case when c.require_start_weighin then c.started_on end, 'ends_on', c.ends_on)
+  select jsonb_build_object('today', gubbtrim.today(), 'title', case when p_invite_code is not null then c.title end,
+    'started_on', c.started_on, 'start_on', case when c.require_start_weighin then c.started_on end,
+    'ends_on', c.ends_on)
   from gubbtrim.challenges c
   where (p_challenge_id is null or c.id = p_challenge_id)
     and (p_invite_code is null or c.invite_code = upper(regexp_replace(p_invite_code, '[[:space:]-]', '', 'g')))

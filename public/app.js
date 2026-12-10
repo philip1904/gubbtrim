@@ -107,8 +107,11 @@ function showDialog(title, body) {
 }
 
 function brand(extra = '') {
-  return '<button class="brand link-button ' + extra + '" type="button" data-action="group"><img alt="" src="' +
-    brandAsset('icon-192.png') + '"><strong>GUBBTRIM</strong></button>';
+  const melt = meltOfDay();
+  return '<div class="brand ' + extra + '"><button class="link-button melt-button" type="button" data-action="melt" ' +
+    'aria-label="Visa dagens Melt Reynolds" title="Visa dagens Melt Reynolds"><img alt="" data-melt-day="' +
+    esc(melt.day) + '" src="' + esc(melt.image) + '"></button>' +
+    '<button class="link-button brand-name" type="button" data-action="group"><strong>GUBBTRIM</strong></button></div>';
 }
 
 function nav() {
@@ -740,11 +743,11 @@ function formMarkup(name, body, text) {
 }
 
 async function syncInviteSchedule(form) {
-  if (api.demo) return null;
   const inviteId = form.elements.challenge_id?.value ?? '';
   const code = form.elements.invite_code.value.trim();
-  const challengeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(inviteId) ? inviteId : null;
-  const inviteCode = /^[a-f0-9]{16}$/i.test(compactCode(code)) ? code : null;
+  const challengeId = api.demo ? inviteId || null :
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(inviteId) ? inviteId : null;
+  const inviteCode = api.demo ? code || null : /^[a-f0-9]{16}$/i.test(compactCode(code)) ? code : null;
   const schedule = (challengeId && !code) || inviteCode
     ? await api.inviteSchedule(challengeId, inviteCode).catch(() => null) : null;
   if (!form.isConnected || form.elements.invite_code.value.trim() !== code) return null;
@@ -753,10 +756,11 @@ async function syncInviteSchedule(form) {
   const submit = form.querySelector('[type=submit]');
   const blocked = !!schedule?.start_on && schedule.today < schedule.start_on;
   form.elements.start_measured_on.value = schedule?.start_on ?? '';
-  note.hidden = !schedule?.start_on;
-  note.textContent = schedule?.start_on ? (blocked
+  const status = schedule?.start_on ? (blocked
     ? 'Anmälan öppnar ' + formatStartDay(schedule.start_on) + '. Väg dig den dagen.'
     : 'Ange din vikt från ' + formatStartDay(schedule.start_on) + ' som startvikt.') : '';
+  note.hidden = !status && !schedule?.title;
+  note.textContent = [schedule?.title, status].filter(Boolean).join(' · ');
   fieldset.hidden = blocked;
   fieldset.disabled = blocked;
   form.dataset.inviteBlocked = String(blocked);
@@ -764,33 +768,54 @@ async function syncInviteSchedule(form) {
   return schedule;
 }
 
+function syncChallengeDates(form) {
+  const start = form.elements.started_on.value;
+  form.elements.ends_on.min = start || home.today;
+  const future = start > home.today;
+  const weights = form.querySelector('[data-create-weights]');
+  if (weights) {
+    weights.hidden = future;
+    weights.disabled = future;
+    form.querySelector('[type=submit]').textContent = future ? 'Skapa utmaning' : 'Skapa och lås mitt mål';
+  }
+  form.querySelector('[data-start-note]').hidden = !future;
+}
+
 function showLogin(kind, draft = {}) {
-  const inviteId = draft.challenge_id ?? new URL(location.href).searchParams.get('join');
-  const current = home.profile;
-  const name = current ? '<p class="muted">Du är inloggad som ' + esc(current.name) + '.</p>' :
-    '<label>Ditt namn<input name="name" maxlength="32" autocomplete="nickname" required></label>';
-  const ending = '<label>Slutdatum<input type="date" name="ends_on" min="' + home.today + '" value="' +
-    esc(draft.ends_on || defaultEnd(home.today)) + '" required></label>';
+  home.today = todayInSweden();
   if (kind === 'restore') {
     showDialog('Återställ din profil', formMarkup('restore',
       '<p class="muted">Använd koden du fick när du anmälde dig eller skapade en ny kod under din profil.</p>' +
       '<label>Din återställningskod<input name="code" maxlength="80" autocomplete="off" spellcheck="false" required></label>', 'Återställ'));
     return;
   }
-  const isJoin = kind === 'join';
-  const challengeFields = isJoin
-    ? '<label>Inbjudningslösenord<input name="invite_code" maxlength="40" autocapitalize="characters" spellcheck="false" value="' +
-      esc(draft.invite_code) + '" required></label>' + (inviteId ? '<input type="hidden" name="challenge_id" value="' + esc(inviteId) + '">' : '')
-    : '<label>Utmaningens namn<input name="title" maxlength="48" value="' + esc(draft.title || 'Gubbtrim') + '" required></label>' + ending;
-  const startFields = isJoin ? '<input type="hidden" name="start_measured_on"><p class="muted" data-invite-schedule hidden></p>' +
-    '<fieldset data-invite-fields class="form-grid">' : '';
+  const inviteId = draft.challenge_id ?? new URL(location.href).searchParams.get('join');
+  const current = home.profile;
+  const name = current ? '<p class="muted">Du är inloggad som ' + esc(current.name) + '.</p>' :
+    '<label>Ditt namn<input name="name" maxlength="32" autocomplete="nickname" required></label>';
   const weights = current ? '<div class="form-pair">' + field('start_kg', 'Startvikt i kg', '', true, 'Syns för gruppen') +
     field('target_kg', 'Målvikt i kg', '', true, 'Syns för gruppen') + '</div>' + weighTip +
     '<label class="check-label"><input type="checkbox" required>Jag har kontrollerat att startvikten och målvikten stämmer. De låses när jag bekräftar.</label>' : '';
-  showDialog(!current ? 'Skapa din profil' : isJoin ? 'Gå med i utmaningen' : 'Skapa en utmaning',
-    formMarkup(kind, name + challengeFields + startFields + weights + (isJoin ? '</fieldset>' : ''),
-      !current ? 'Skapa profil' : isJoin ? 'Gå med och lås mitt mål' : 'Skapa och lås mitt mål'));
-  if (isJoin && (inviteId || draft.invite_code)) void syncInviteSchedule(dialog.querySelector('form'));
+  if (kind === 'join') {
+    const challengeFields = '<label>Inbjudningslösenord<input name="invite_code" maxlength="40" autocapitalize="characters" spellcheck="false" value="' +
+      esc(draft.invite_code) + '" required></label>' + (inviteId ? '<input type="hidden" name="challenge_id" value="' + esc(inviteId) + '">' : '') +
+      '<input type="hidden" name="start_measured_on"><p class="muted" data-invite-schedule hidden></p>';
+    showDialog(current ? 'Gå med i utmaningen' : 'Skapa din profil',
+      formMarkup(kind, name + challengeFields + '<fieldset data-invite-fields class="form-grid">' + weights + '</fieldset>',
+        current ? 'Gå med och lås mitt mål' : 'Skapa profil'));
+    if (inviteId || draft.invite_code) void syncInviteSchedule(dialog.querySelector('form'));
+    return;
+  }
+  const start = draft.started_on || home.today;
+  const end = draft.ends_on || defaultEnd(start);
+  showDialog(current ? 'Skapa en utmaning' : 'Skapa din profil', formMarkup(kind, name +
+    '<label>Utmaningens namn<input name="title" maxlength="48" value="' + esc(draft.title || 'Gubbtrim') + '" required></label>' +
+    '<label>Startdatum<input type="date" name="started_on" min="' + esc(home.today) + '" value="' + esc(start) + '" required></label>' +
+    '<label>Slutdatum<input type="date" name="ends_on" min="' + esc(start) + '" value="' + esc(end) + '" required></label>' +
+    '<p class="muted" data-start-note hidden>Du kan bjuda in direkt. Startinvägningen öppnar på startdatumet.</p>' +
+    (current ? '<fieldset data-create-weights class="form-grid">' + weights + '</fieldset>' : ''),
+    current ? 'Skapa utmaning' : 'Skapa profil'));
+  syncChallengeDates(dialog.querySelector('form'));
 }
 
 const weighTip = '<details class="weigh-tip"><summary>Tips för invägning</summary><p>Väg dig gärna på morgonen, efter att du vaknat och helst efter toalettbesöket. Försök väga dig vid ungefär samma tid och under liknande förutsättningar varje gång. Ställ vågen direkt på ett hårt, plant golv. En matta kan påverka vad vågen visar.</p></details>';
@@ -808,13 +833,16 @@ function showLog(date) {
       toast('Startinvägningen öppnar ' + startDay + '.');
       return;
     }
+    const goal = group.own.target_kg;
+    const goalField = goal === null ? field('target_kg', 'Målvikt i kg', '', true, 'Syns för gruppen') :
+      '<p class="muted" data-current-target>Din målvikt är ' + esc(number(goal, 1)) + ' kg.</p>' +
+      '<div data-new-target hidden>' + field('target_kg', 'Ny målvikt i kg', '', false,
+        'Din tidigare målvikt ligger vid eller över startvikten. Välj en lägre målvikt.') + '</div>';
     return showDialog('Registrera startvikten', formMarkup('start_weighin',
       '<p class="muted">Ange vad du vägde ' + esc(startDay) + '. Din startvikt syns för gruppen och låses när du sparar.</p>' +
-      field('start_kg', 'Vikt från startdagen i kg', '', true) +
-      '<p class="muted" data-current-target>Din målvikt är ' + esc(number(group.own.target_kg, 1)) + ' kg.</p>' +
-      '<div data-new-target hidden>' + field('target_kg', 'Ny målvikt i kg', '', false, 'Din tidigare målvikt ligger vid eller över startvikten. Välj en lägre målvikt.') + '</div>' +
+      field('start_kg', 'Vikt från startdagen i kg', '', true) + goalField +
       weighTip + '<label class="check-label"><input type="checkbox" required>Det här är min vikt från startdagen.</label>',
-      'Spara och lås startvikten'));
+      goal === null ? 'Spara och lås startvikt och målvikt' : 'Spara och lås startvikten'));
   }
   const lastDay = home.today < group.challenge.ends_on ? home.today : group.challenge.ends_on;
   const day = date ?? lastDay;
@@ -874,7 +902,7 @@ function showMenu() {
     '<div class="form-actions">' + action('create', 'Skapa utmaning', '', 'log') + action('join', 'Gå med', 'quiet', 'group') +
     (owner && !groupOver() ? action('end-date', 'Ändra slutdatum', 'quiet', 'calendar') : '') + '</div>' +
     '<div class="form-actions">' + action('install', 'Installera appen', 'quiet', 'download') +
-    action('guide', 'Så funkar Gubbtrim', 'quiet') + (home.profile ? action('recovery', 'Ny återställningskod', 'quiet') + action('signout', 'Logga ut', 'quiet') : '') +
+    action('guide', 'Så funkar ' + (group?.challenge.title ?? 'Gubbtrim'), 'quiet') + (home.profile ? action('recovery', 'Ny återställningskod', 'quiet') + action('signout', 'Logga ut', 'quiet') : '') +
     '</div></div>');
 }
 
@@ -1166,13 +1194,20 @@ async function handleForm(form) {
     const payload = {
       name: String(values.get('name') ?? '').trim(),
       title: String(values.get('title') ?? '').trim(),
+      started_on: values.get('started_on'),
       ends_on: values.get('ends_on'),
       invite_code: values.get('invite_code'),
       challenge_id: values.get('challenge_id'),
     };
-    const schedule = kind === 'join' ? await syncInviteSchedule(form) : { ends_on: payload.ends_on };
-    if (kind === 'join' && !api.demo && !schedule) throw new Error('Kontrollera inbjudningslösenordet.');
-    if (schedule?.start_on && schedule.today < schedule.start_on) {
+    const futureCreate = kind === 'create' && payload.started_on > home.today;
+    if (kind === 'create' && (!payload.title || !payload.started_on || !payload.ends_on ||
+      payload.started_on < home.today || payload.ends_on < payload.started_on)) {
+      throw new Error('Ange ett namn och välj ett slutdatum på eller efter starten.');
+    }
+    const schedule = kind === 'join' ? await syncInviteSchedule(form) :
+      { title: payload.title, started_on: payload.started_on, start_on: payload.started_on, ends_on: payload.ends_on };
+    if (kind === 'join' && !schedule) throw new Error('Kontrollera inbjudningslösenordet.');
+    if (kind === 'join' && schedule.start_on && schedule.today < schedule.start_on) {
       throw new Error('Anmälan öppnar ' + formatStartDay(schedule.start_on) + '.');
     }
     if (schedule?.ends_on && schedule.ends_on < (schedule.today ?? home.today)) throw new Error('Utmaningen har avslutats.');
@@ -1180,16 +1215,17 @@ async function handleForm(form) {
       const result = await api.call('register', { name: payload.name });
       home = await api.call('home');
       render();
-      showWelcomeGuide({ required: true, firstWeighin: true, schedule,
+      showWelcomeGuide({ required: true, firstWeighin: !futureCreate, schedule,
         recoveryCode: result.recovery_code, next: () => showLogin(kind, payload) });
       return;
     }
-    payload.start_measured_on = schedule?.start_on ?? null;
-    payload.start_kg = decimal(values, 'start_kg', 20, 500);
-    payload.target_kg = decimal(values, 'target_kg', 20, 500);
-    if (!payload.start_kg || !payload.target_kg || payload.target_kg >= payload.start_kg)
-      throw new Error('Fyll i startvikt och en lägre målvikt.');
-    if ((!home.profile && !payload.name) || (kind === 'create' && !payload.title)) throw new Error('Fyll i namnet.');
+    if (!futureCreate) {
+      payload.start_measured_on = schedule.start_on ?? null;
+      payload.start_kg = decimal(values, 'start_kg', 20, 500);
+      payload.target_kg = decimal(values, 'target_kg', 20, 500);
+      if (!payload.start_kg || !payload.target_kg || payload.target_kg >= payload.start_kg)
+        throw new Error('Fyll i startvikt och en lägre målvikt.');
+    }
     const result = await api.call(kind, payload);
     dialog.close();
     clearInvite();
@@ -1268,6 +1304,7 @@ const actions = {
   invite: showInvite,
   menu: showMenu,
   guide: () => showWelcomeGuide(),
+  melt: showMelt,
   measure: showMeasure,
   'reload-personal': refreshPersonal,
   'unlock-photos': showPhotoUnlock,
@@ -1411,7 +1448,11 @@ document.addEventListener('submit', event => {
 });
 document.addEventListener('input', event => {
   const form = event.target.form;
-  if (event.target.name === 'start_kg' && form?.dataset.form === 'start_weighin') {
+  if (event.target.name === 'started_on' && form?.dataset.form === 'create') {
+    syncChallengeDates(form);
+    return;
+  }
+  if (event.target.name === 'start_kg' && form?.dataset.form === 'start_weighin' && group.own.target_kg !== null) {
     let weighin;
     try { weighin = decimal(new FormData(form), 'start_kg', 20, 500); } catch { weighin = null; }
     const needsNewTarget = weighin !== null && weighin <= group.own.target_kg;
@@ -1478,6 +1519,7 @@ window.addEventListener('beforeinstallprompt', event => {
 });
 
 async function tick(event) {
+  if (!document.hidden) refreshMelt();
   if (refreshing || document.hidden || !group || !home.profile || dialog.open || playbackTimer) return;
   refreshing = true;
   try {

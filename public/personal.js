@@ -23,15 +23,19 @@ let privatePhotoDraft = null;
 
 function showWelcomeGuide({ required = false, firstWeighin = false, schedule = group?.challenge,
   recoveryCode = null, next = null } = {}) {
+  const title = schedule?.title ?? 'Gubbtrim';
   const endDate = schedule?.ends_on;
-  const startDay = schedule?.start_on ?? (schedule?.require_start_weighin ? schedule.started_on : null);
-  const showing = '<div class="guide-copy"><p>Vi kör en viktutmaning tillsammans' +
-    (endDate ? ' fram till <strong>' + esc(formatDay(endDate, true)) + '</strong>' : '') +
+  const startWeighin = schedule?.start_on ?? (schedule?.require_start_weighin ? schedule.started_on : null);
+  const startDate = schedule?.started_on ?? startWeighin;
+  const dates = startDate && endDate ? ' från <strong>' + esc(formatDay(startDate, true)) +
+    '</strong> till och med <strong>' + esc(formatDay(endDate, true)) + '</strong>' :
+    endDate ? ' fram till <strong>' + esc(formatDay(endDate, true)) + '</strong>' : '';
+  const showing = '<div class="guide-copy"><p>Vi kör en viktutmaning tillsammans' + dates +
     '. Du sätter ditt eget mål, följer hur det går och kan heja på kompisarna längs vägen.</p>' +
     '<p><strong>I gruppen delar vi viktresan. På Min sida kan du också följa dina mått, din fettprocent och din muskelmassa ' +
     'eller spara egna bilder. Allt det är frivilligt och syns bara för dig.</strong></p>' +
     '<h3>Så börjar du</h3>' +
-    (startDay ? '<p>Startvikten är den vikt du hade <strong>' + esc(formatStartDay(startDay)) +
+    (startWeighin ? '<p>Startvikten är den vikt du hade <strong>' + esc(formatStartDay(startWeighin)) +
       '</strong>. Om du väger dig på startdagen kan du lägga in den vikten i efterhand.</p>' : '') +
     '<p>Du anger en startvikt och en målvikt. De låses när du har bekräftat dem. Sedan loggar du vikten när det passar dig, ' +
     'till exempel varje dag, en gång i veckan eller varannan vecka.</p>' +
@@ -53,6 +57,7 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     'Bocka av övningarna när du är klar. När hela passet är gjort får du en <strong>guldstjärna</strong>.</p>' +
     '<p>I gruppen ser alla vilka som deltar, vilka som är klara och hur många stjärnor var och en har samlat. ' +
     'Du väljer själv från gång till gång.</p>' +
+    '<h3>Dagens Melt Reynolds</h3><p>Tryck på loggan för att se dagens bild och vad Melt har att säga.</p>' +
     '<h3>Installera Gubbtrim på hemskärmen</h3><p><strong>Vi rekommenderar att du installerar Gubbtrim som app.</strong> ' +
     'Då öppnar du Gubbtrim direkt från hemskärmen och får bäst upplevelse av funktionerna i appläget.</p>' +
     '<details class="weigh-tip"><summary>Så installerar du på iPhone och Android</summary>' + installSteps + '</details>' +
@@ -60,7 +65,7 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
       '<code class="code-block" id="recovery-code">' + esc(recoveryCode.match(/.{1,4}/g).join('-')) + '</code>' +
       action('copy-recovery', 'Kopiera koden', 'quiet') : '') + '</div>';
   guideNext = next;
-  showDialog('Så funkar Gubbtrim', required
+  showDialog('Så funkar ' + title, required
     ? formMarkup('guide_seen', showing, firstWeighin ? 'Fortsätt till invägning' : 'Fortsätt till Gubbtrim')
     : showing + '<div class="form-actions">' + action('close', 'Klart', 'primary') + '</div>');
   if (required) dialog.dataset.requiredGuide = 'true';

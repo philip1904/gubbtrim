@@ -345,3 +345,11 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .training-mark:focus-visible, .training-mark[aria-pressed="true"] { stroke: var(--text); stroke-width: 2; }
 #training-day-detail:not(:empty) { background: #0c252c; border-radius: 9px; padding: 9px 12px; margin: 8px 0; }
 #training-day-detail ul { margin: 3px 0; padding-inline-start: 18px; }
+
+.brand .link-button { color: var(--text); padding: 0; }
+.brand .melt-button { flex: 0 0 auto; border-radius: 12px; }
+.brand .melt-button img { display: block; object-fit: contain; }
+.brand .melt-button:hover { background: #20434b; }
+.melt-picture { margin: 0; display: grid; justify-items: center; gap: 12px; text-align: center; }
+.melt-picture img { width: min(100%, 410px); max-height: 60svh; object-fit: contain; }
+.melt-picture figcaption { max-width: 39ch; font-size: clamp(1.05rem, 3.8vw, 1.3rem); font-weight: 720; line-height: 1.4; padding-bottom: 5px; }

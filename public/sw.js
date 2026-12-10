@@ -1,5 +1,5 @@
-const cacheName = 'gubbtrim-shell-v6';
-const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './training.js', './app.js',
+const cacheName = 'gubbtrim-shell-v7';
+const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './training.js', './melt.js', './app.js',
   './manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png',
   './assets/icon-192.png', './assets/icon-512.png'];
 const shellUrls = new Set(shell.map(path => new URL(path, self.registration.scope).href));
@@ -18,7 +18,7 @@ self.addEventListener('fetch', event => {
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   url.search = '';
-  if (!shellUrls.has(url.href)) return;
+  if (!shellUrls.has(url.href) && !/^assets\/melt\/[a-z0-9-]+\.webp$/.test(url.pathname.slice(scope.pathname.length))) return;
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
     try {
