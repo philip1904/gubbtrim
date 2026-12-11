@@ -353,3 +353,39 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .melt-picture { margin: 0; display: grid; justify-items: center; gap: 12px; text-align: center; }
 .melt-picture img { width: min(100%, 410px); max-height: 60svh; object-fit: contain; }
 .melt-picture figcaption { max-width: 39ch; font-size: clamp(1.05rem, 3.8vw, 1.3rem); font-weight: 720; line-height: 1.4; padding-bottom: 5px; }
+.melt-reaction {
+  background: radial-gradient(ellipse at 0% 50%, #1e3d42, transparent 70%), var(--panel);
+  border-color: #3b5e63;
+}
+.melt-reaction h2 { margin-bottom: 12px; }
+.melt-reaction-body {
+  display: grid;
+  grid-template-columns: minmax(0, clamp(56px, 24%, 136px)) minmax(0, 1fr);
+  gap: clamp(10px, 3.5vw, 25px);
+  align-items: center;
+  max-width: 760px;
+}
+.melt-reaction-body img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+.melt-reaction-quote {
+  position: relative;
+  padding: clamp(12px, 2.8vw, 20px);
+  border: 1px solid #46737a;
+  border-radius: 17px;
+  background: #193840;
+  font-size: clamp(.95rem, 2.6vw, 1.2rem);
+  font-weight: 730;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.melt-reaction-quote::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-start: -6px;
+  width: 10px;
+  height: 10px;
+  border-inline-start: 1px solid #46737a;
+  border-bottom: 1px solid #46737a;
+  background: inherit;
+  transform: translateY(-50%) rotate(45deg);
+}

@@ -371,7 +371,7 @@ function profileView() {
     ['Målvikt', number(own.target_kg, 1) + ' kg'],
     ['Senaste vikt', number(current.value, 1) + ' kg', formatDay(current.date)],
     ['Förändring sedan start', signed(current.value - own.start_kg) + ' kg'],
-    ['Kvar till viktmålet', percent ? number(percent) + ' %' : 'Mål nått'],
+    ['Kvar till viktmålet', current.value <= own.target_kg ? 'Mål nått' : number(Math.max(1, percent)) + ' %'],
     ...(latestFat ? [['Fettprocent · Bara du', number(latestFat.value, 1) + ' %', formatDay(latestFat.date)]] : []),
     ...(latestMuscle ? [['Muskelmassa · Bara du', number(latestMuscle.value, 1) + ' kg', formatDay(latestMuscle.date)]] : []),
   ].map(([label, value, note]) => '<div class="metric"><small>' + esc(label) + '</small><strong>' + esc(value) +
@@ -384,7 +384,7 @@ function profileView() {
     ].filter(Boolean).map(esc).join(' · ') + '</span></div>' + (completed ? '' :
       '<button class="btn quiet" type="button" data-edit="' + esc(entry.date) + '">Rätta</button>') + '</div>').join('');
   return pageHeading('Min sida', 'Hej ' + home.profile.name + '. Här följer du ditt eget mål.',
-    completed ? '' : action('log', 'Logga', 'primary', 'log')) + workoutStars +
+    completed ? '' : action('log', 'Logga', 'primary', 'log')) + meltWeightCard(own) + workoutStars +
     '<section class="card ' + (completed ? 'final-card' : '') + '"><div class="section-head"><div><h2>' + caption +
     '</h2><p class="muted">' + esc(subtitle) + '</p></div></div><div class="metric-grid">' + metricsHtml +
     '</div></section>' + profileChart(false) + personal +

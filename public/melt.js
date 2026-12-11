@@ -145,3 +145,91 @@ function showMelt() {
   showDialog('Melt Reynolds', '<figure class="melt-picture"><img src="' + esc(melt.image) +
     '" alt="' + esc(melt.title) + '"><figcaption>' + esc(melt.joke) + '</figcaption></figure>');
 }
+
+const meltWeightLines = {
+  improving: [
+    'Kurvan ner, självförtroendet upp. Snart är du lika odräglig som jag, din snygge jävel.',
+    'Fortsätter du så här får Arnold börja säga att han är på din nivå.',
+    'Du sa att du skulle fixa det. Jag trodde du snackade skit. Snyggt jobbat, din jävel.',
+    'Vågen gav dig ett bra besked. Jag var tvungen att sätta mig. Avundsjuka tar på krafterna.',
+    'Snygg trend. Du får gärna flexa, som den Hulk du är. Sänk bara armen när du går genom dörren.',
+    'Fan vad du levererar. Jag hade tagit åt mig äran om inte kurvan varit så jävla tydlig.',
+    'Du får det här att se enkelt ut. Lite dålig stil mot oss som gör ett helt nummer av att ta på oss träningsskorna.',
+    'Vågen backar och du är lika kaxig som vanligt. Äntligen lite ordning här, din snygge jävel.',
+    'Jag tänkte ge dig en fistbump. Sen kom jag på att min näve är gjord av smör. Du får en muntlig.',
+    'Du har hittat flytet. Jag hittade också nåt i dag. Det var fjärrkontrollen. Vi har alla våra segrar.',
+    'Den där kurvan ser ut att ha fått körkort i nedförsbacke. Snyggt rattat, din jävel.',
+    'Nu börjar det likna nåt. Filmrättigheterna är mina. Du får spela dig själv om du kan hålla dig för skratt.',
+    'Bordet bredvid frågade om jag känner dig. Jag sa att jag är din coach. Låt mig få ha den här.',
+    'Snyggt. Ska vi kalla det Arnold-nivå eller väntar vi tills du börjar prata med österrikisk brytning?',
+    'Så där ja. Fortsätt i din egen takt, din snygge jävel. Jag behöver hinna vänja mig vid att du har rätt.',
+  ],
+  steady: [
+    'Kurvan har stått still så länge att den snart får boendeparkering. Kom igen nu, din parkerade jävel.',
+    'Du och vågen kör armbrytning. Ingen har vunnit, men båda ser jävligt envisa ut.',
+    'Hulken hade slitit av sig tröjan vid det här laget. Du får gärna börja med att slita dig från soffan.',
+    'Kurvan står still. Den kör jägarvila. Respekt ändå.',
+    'Vågen sa samma sak igen. Jag kollade om den fått hicka. Den bad mig sköta mitt.',
+    'Kurvan har fastnat i en rondell. Blinka när du hittar avfarten, din envisa jävel.',
+    'Det här är så jämnt att kommentatorn har börjat läsa upp parkeringsreglerna.',
+    'Vågen bad om en timeout. Jag gav den två minuter och en utskällning. Den stod kvar på sitt.',
+    'Välkommen till platån. Utsikten är fin. Hoppas du tog med kaffe, din trogne jävel.',
+    'Kurvan kör planka. Jag hade också gjort det om nån hade lovat att hjälpa mig upp.',
+    'Vågen kör repris. Nästa avsnitt får gärna ha lite mer handling, din envisa jävel.',
+    'Ingen dramatik här. Jag hade köpt popcorn i onödan om jag inte redan hade ätit upp dem.',
+    'Kurvan har lagt i friläge. Ingen panik. Jag har försökt knuffa den och det gick sådär.',
+    'De sa att tålamod är en dygd. Jag frågade om det fanns en expressversion. Det gjorde det tydligen inte.',
+    'Stillastående. Till och med min gamla Volvo brukar rulla när man glömmer handbromsen.',
+  ],
+  slipping: [
+    'Jaha, kurvan tog en avstickare. Du missar väl aldrig en chans att ta den natursköna vägen, din vilsna jävel.',
+    'Det där var en jävligt kreativ tolkning av ”åt rätt håll”. På’t igen.',
+    'Jag skrev ett peptalk. Det började med ”vad fan”. Sen kom jag på att det är du som ska få läsa det. Resten blev förvånansvärt kärleksfullt.',
+    'Kurvan gick åt fel håll. Jag har vänt kartan två gånger. Det hjälpte fan inte.',
+    'Jaha. Vem fan gav vågen kartan? Lämna tillbaka den och kör vidare.',
+    'Till och med Hulken har dåliga dagar. När han har det får folk byta möbler. Du behöver bara ta nästa invägning som vanligt.',
+    'Kurvan tog en u-sväng. Snyggt utförd, helt fel avfart, din vilsna jävel.',
+    'Det där gick sådär. Jag höll ett krismöte med vågen. Den hävdar att jag är jävig eftersom jag är smör.',
+    'Vi har stött på en uppförsbacke. Jävligt onödigt i en viktkurva, men här är vi.',
+    'Du får en gliring och en fistbump. I den ordningen, din envisa jävel.',
+    'Jag hade tänkt vråla ”kom igen”. Frugan sover. Tänk dig en kaxig smörklick som viskar det väldigt argt.',
+    'Kurvan har lite väl höga tankar om sig själv. Låt den få sin stund. Vi ses vid nästa invägning.',
+    'Jag försökte skylla på motvind. Vågen står tydligen inomhus. Jag jobbar på en bättre bortförklaring.',
+    'Det är en svacka, din jävel. Jag vet att linjen går uppåt. Vi hade budget för ett skämt och det här var det.',
+    'Jävla skitkurva. Så. Nu har vi sagt det. På det igen, din snygge jävel.',
+  ],
+  goal: [
+    'Du fixade det, din snygge jävel. Ta en skärmdump. Jag tänker förneka att jag var så här trevlig.',
+    'Målet är nått. Spänn dig lite, som den Hulk du är. Ja, även om du står ensam i badrummet.',
+    'Jag hade förberett ett tal. Det blev två ord. Jävligt snyggt.',
+    'Det är nu Arnold ska säga ”I’ll be back”. Han måste hem och träna ikapp.',
+    'Målvikt. Jag böjer mig i respekt. Hör du ett knak är det inte golvet.',
+    'Du gick i mål. Jag försökte göra en segerdans. Lyckades nästan göra smörsås.',
+    'Målet är nått, din snygge jävel. Försök se överraskad ut när någon säger att du är grym.',
+    'Jag brukar ta åt mig äran. Den här gången hade det varit rent pinsamt. Det här gjorde du.',
+    'Där satt den. Jag tog fram tutan. Den lät som en trött cykelpump. Du förtjänade bättre.',
+    'Ta in det en sekund. Du gjorde det du sa att du skulle göra. Stort, din jävla legend.',
+  ],
+};
+
+function meltWeightLine(own) {
+  const weights = [own.start_kg, ...own.entries.filter(entry => entry.weight !== null).map(entry => entry.weight)];
+  if (weights.length === 1) return 'Första siffran är inne. Nu har kurvan något att börja med, din snygge jävel.';
+  let lines = meltWeightLines.goal;
+  if (weights.at(-1) > own.target_kg) {
+    const recent = weights.slice(-4).map(kg => Math.round(kg * 10));
+    // Work in tenths of a kilo so the flat range includes exactly ±0.2 kg.
+    const change = recent.length === 4 ? (recent[2] + recent[3] - recent[0] - recent[1]) / 2 :
+      recent.at(-1) - recent[0];
+    lines = change < -2 ? meltWeightLines.improving : change > 2 ? meltWeightLines.slipping : meltWeightLines.steady;
+  }
+  return lines[(weights.length - 2) % lines.length];
+}
+
+function meltWeightCard(own) {
+  const melt = meltOfDay();
+  return '<section class="card melt-reaction" aria-labelledby="melt-reaction-title">' +
+    '<h2 id="melt-reaction-title">Melt Reynolds</h2><div class="melt-reaction-body">' +
+    '<img src="' + esc(melt.image) + '" data-melt-day="' + esc(melt.day) + '" alt="">' +
+    '<p class="melt-reaction-quote">' + esc(meltWeightLine(own)) + '</p></div></section>';
+}
