@@ -54,7 +54,8 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     'eller mått runt bröstkorg, midja och höft/rumpa. Du kan lägga in ett mått i taget, även en dag då du inte väger dig. ' +
     'Det går lika bra att låta allt vara tomt.</p>' +
     '<p>När du loggar flera gånger får varje mått, fettprocenten och muskelmassan sin egen kurva, precis som vikten. ' +
-    'Bara du ser de kurvorna. Bilder som du sparar på Min sida är också privata. Där finns tips för att mäta och ta jämförbara bilder.</p>' +
+    'Bara du ser de kurvorna. På Min sida kan du spara privata bilder, jämföra två datum och spela upp din bildresa. ' +
+    'När du tar en ny bild kan du använda förra bilden som kameramall.</p>' +
     '<h3>Vill du köra dagens challenge?</h3><p>När träningspassen är aktiverade i gruppen dyker frågan upp på ' +
     '<strong>måndagar, onsdagar och fredagar</strong>. Svarar du ja får du se dagens övningar med instruktioner och videolänkar. ' +
     'Bocka av övningarna när du är klar. När hela passet är gjort får du en <strong>guldstjärna</strong>.</p>' +
@@ -75,6 +76,7 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
 }
 
 function clearPrivatePhotoPreview() {
+  closePhotoActivity();
   if (privatePhotoUrl) URL.revokeObjectURL(privatePhotoUrl);
   privatePhotoUrl = null;
 }
@@ -126,6 +128,9 @@ function renderPersonal() {
   });
   const selected = paths.find(path => path.key === bodyMetric);
   const latest = selected.points.at(-1);
+  const photoTools = personalState.photos.length > 1 ? '<div class="form-actions private-photo-tools">' +
+    action('compare-private-photos', 'Jämför bilder', 'quiet', 'photo') +
+    action('play-private-photos', 'Bildresan', 'quiet', 'play') + '</div>' : '';
   const photoButtons = personalState.photos.map(photo => '<button type="button" class="btn quiet private-photo-row" data-private-photo="' +
     esc(photo.id) + '">' + icon('photo') + '<span>' + esc(photoAngles[photo.angle]) + '<small>' +
     esc(formatDay(photo.date, true)) + '</small></span></button>').join('');
@@ -140,7 +145,7 @@ function renderPersonal() {
     '<section class="card"><div class="section-head"><div><h2>Mina bilder</h2><p class="muted">Frivilligt · Bara du</p></div>' +
     (privatePhotoKey ? action('add-private-photo', 'Lägg in bild', 'quiet', 'photo') :
       action('unlock-photos', personalState.photo_key ? 'Lås upp bilder' : 'Aktivera bilder', 'quiet', 'photo')) + '</div>' +
-    (privatePhotoKey ? photoButtons ? '<div class="private-photo-list">' + photoButtons + '</div>' :
+    (privatePhotoKey ? photoButtons ? photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' :
       '<p class="muted">Dina bilder visas här när du har sparat en.</p>' :
       '<p class="muted">' + (personalState.photo_key ? 'Lås upp med ditt bildlösenord för att visa och lägga in bilder.' :
         'Välj ett separat bildlösenord första gången. Bilderna krypteras på din enhet innan de sparas.') + '</p>') +
@@ -236,23 +241,31 @@ function showPrivatePhotoForm() {
     '<div class="form-pair"><label>Bilddatum<input name="date" type="date" max="' + today +
     '" value="' + today + '" required></label><label>Vinkel<select name="angle">' +
     Object.entries(photoAngles).map(([key, label]) => '<option value="' + key + '">' + esc(label) + '</option>').join('') +
-    '</select></label></div><div class="form-actions">' + action('take-private-photo', 'Ta bild', 'quiet', 'photo') +
+    '</select></label></div><div class="form-actions">' + action('take-private-photo', 'Öppna kameran', 'quiet', 'photo') +
     action('choose-private-photo', 'Välj bild', 'quiet') + '</div>' +
     '<input id="private-camera" name="camera" type="file" accept="image/*" capture="user" hidden>' +
     '<input id="private-file" name="file" type="file" accept="image/*" hidden>' +
-    '<p class="muted" id="private-file-label">Ingen bild vald.</p>' + photoTips, 'Spara bild'));
+    '<div id="private-camera-panel"></div><p class="muted" id="private-file-label">Ingen bild vald.</p>' + photoTips, 'Spara bild'));
+}
+
+function selectPrivatePhotoFile(file) {
+  privatePhotoDraft = { id: randomId(), payload: null, file };
+  dialog.querySelector('#private-file-label').textContent = file.name;
 }
 
 async function savePrivatePhoto(values) {
   const draft = privatePhotoDraft;
-  if (!privatePhotoKey || !draft?.file) throw new Error('Ta en bild eller välj en befintlig bild.');
+  const key = privatePhotoKey;
+  if (!key || !draft?.file) throw new Error('Ta en bild eller välj en befintlig bild.');
+  closePhotoActivity();
   if (!draft.payload) {
     const file = await makeJpeg(draft.file);
     if (file.size > 1048576) throw new Error('Bilden är för stor. Välj en mindre bild.');
     const iv = randomBytes(12);
-    const buffer = await crypto.subtle.encrypt(photoCipher(iv, draft.id), privatePhotoKey, await file.arrayBuffer());
+    const buffer = await crypto.subtle.encrypt(photoCipher(iv, draft.id), key, await file.arrayBuffer());
     draft.payload = { iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(buffer)) };
   }
+  if (privatePhotoKey !== key || privatePhotoDraft !== draft || !dialog.open) return;
   await api.personal('save_photo', { ...draft.payload, id: draft.id, date: values.get('date'), angle: values.get('angle') });
   privatePhotoDraft = null;
   dialog.close();
@@ -260,15 +273,19 @@ async function savePrivatePhoto(values) {
   toast('Din privata bild är sparad.');
 }
 
+async function decryptPrivatePhoto(id, key) {
+  const result = await api.personal('get_photo', { id });
+  const decrypted = await crypto.subtle.decrypt(photoCipher(fromBase64(result.iv), id), key, fromBase64(result.ciphertext));
+  return new Blob([decrypted], { type: 'image/jpeg' });
+}
+
 async function showPrivatePhoto(id) {
   const key = privatePhotoKey;
   const photo = personalState?.photos.find(item => item.id === id);
   if (!key || !photo) return;
-  const result = await api.personal('get_photo', { id });
+  const photoBlob = await decryptPrivatePhoto(id, key);
   if (privatePhotoKey !== key || view !== 'profile' || dialog.open) return;
-  const decrypted = await crypto.subtle.decrypt(photoCipher(fromBase64(result.iv), id), key, fromBase64(result.ciphertext));
-  if (privatePhotoKey !== key || view !== 'profile' || dialog.open) return;
-  const url = URL.createObjectURL(new Blob([decrypted], { type: 'image/jpeg' }));
+  const url = URL.createObjectURL(photoBlob);
   const description = photoAngles[photo.angle] + ' · ' + formatDay(photo.date, true);
   showDialog('Min bild', '<div class="form-grid"><img class="expanded-photo" src="' + esc(url) + '" alt="' +
     esc(description) + '"><p class="muted">' + esc(description) + '</p>' +

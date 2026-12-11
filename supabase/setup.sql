@@ -267,6 +267,7 @@ declare
   today date := gubbtrim.today();
   code text;
   name_value text;
+  invite_challenge text;
   challenge_id uuid;
   challenge gubbtrim.challenges%rowtype;
   member gubbtrim.members%rowtype;
@@ -347,9 +348,13 @@ begin
       insert into gubbtrim.challenges(owner_id, title, started_on, ends_on, require_start_weighin)
         values (me, name_value, challenge_start, new_date, scheduled) returning id into challenge_id;
     else
+      invite_challenge := lower(btrim(p_payload->>'challenge_id'));
+      if invite_challenge !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then
+        invite_challenge := null;
+      end if;
       select c.id into challenge_id from gubbtrim.challenges c
       where c.invite_code = upper(regexp_replace(coalesce(p_payload->>'invite_code', ''), '[[:space:]-]', '', 'g'))
-        and (p_payload->>'challenge_id' is null or c.id::text = p_payload->>'challenge_id');
+        and (invite_challenge is null or c.id::text = invite_challenge);
       if challenge_id is null then
         raise exception 'Utmaningen hittades inte. Kontrollera inbjudningslösenordet.';
       end if;

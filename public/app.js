@@ -742,15 +742,19 @@ function formMarkup(name, body, text) {
     esc(text) + '</button>' + action('close', 'Stäng', 'quiet') + '</div></form>';
 }
 
+function inviteGroupId(value) {
+  const id = String(value ?? '').trim();
+  if (api.demo) return id || null;
+  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ? id.toLowerCase() : null;
+}
+
 async function syncInviteSchedule(form) {
-  const inviteId = form.elements.challenge_id?.value ?? '';
-  const code = form.elements.invite_code.value.trim();
-  const challengeId = api.demo ? inviteId || null :
-    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(inviteId) ? inviteId : null;
-  const inviteCode = api.demo ? code || null : /^[a-f0-9]{16}$/i.test(compactCode(code)) ? code : null;
+  const challengeId = inviteGroupId(form.elements.challenge_id?.value);
+  const code = compactCode(form.elements.invite_code.value);
+  const inviteCode = api.demo || /^[a-f0-9]{16}$/.test(code) ? code || null : null;
   const schedule = (challengeId && !code) || inviteCode
     ? await api.inviteSchedule(challengeId, inviteCode).catch(() => null) : null;
-  if (!form.isConnected || form.elements.invite_code.value.trim() !== code) return null;
+  if (!form.isConnected || compactCode(form.elements.invite_code.value) !== code) return null;
   const note = form.querySelector('[data-invite-schedule]');
   const fieldset = form.querySelector('[data-invite-fields]');
   const submit = form.querySelector('[type=submit]');
@@ -789,7 +793,7 @@ function showLogin(kind, draft = {}) {
       '<label>Din återställningskod<input name="code" maxlength="80" autocomplete="off" spellcheck="false" required></label>', 'Återställ'));
     return;
   }
-  const inviteId = draft.challenge_id ?? new URL(location.href).searchParams.get('join');
+  const inviteId = inviteGroupId(draft.challenge_id ?? new URL(location.href).searchParams.get('join'));
   const current = home.profile;
   const name = current ? '<p class="muted">Du är inloggad som ' + esc(current.name) + '.</p>' :
     '<label>Ditt namn<input name="name" maxlength="32" autocomplete="nickname" required></label>';
@@ -1119,7 +1123,8 @@ async function bootstrap(wanted, recoveryCode = null) {
     resetPersonal();
     resetTraining();
   }
-  const invite = new URL(location.href).searchParams.get('join');
+  const inviteParam = new URL(location.href).searchParams.get('join');
+  const invite = inviteGroupId(inviteParam);
   const choices = home.challenges.map(item => item.id);
   const stored = savedJson(groupIdKey, null);
   const chosen = [wanted, invite, stored, choices[0]].find(candidate => choices.includes(candidate));
@@ -1130,7 +1135,7 @@ async function bootstrap(wanted, recoveryCode = null) {
     ++workoutRequest;
     render();
   }
-  const next = invite && !choices.includes(invite) && !wanted ? () => showLogin('join') : null;
+  const next = inviteParam && !choices.includes(invite) && !wanted ? () => showLogin('join') : null;
   if (home.profile && !home.profile.guide_seen) showWelcomeGuide({ required: true, next, recoveryCode });
   else if (recoveryCode) showRecovery(recoveryCode);
   else next?.();
@@ -1198,8 +1203,8 @@ async function handleForm(form) {
       title: String(values.get('title') ?? '').trim(),
       started_on: values.get('started_on'),
       ends_on: values.get('ends_on'),
-      invite_code: values.get('invite_code'),
-      challenge_id: values.get('challenge_id'),
+      invite_code: compactCode(values.get('invite_code')),
+      challenge_id: inviteGroupId(values.get('challenge_id')),
     };
     const futureCreate = kind === 'create' && payload.started_on > home.today;
     if (kind === 'create' && (!payload.title || !payload.started_on || !payload.ends_on ||
@@ -1208,7 +1213,7 @@ async function handleForm(form) {
     }
     const schedule = kind === 'join' ? await syncInviteSchedule(form) :
       { title: payload.title, started_on: payload.started_on, start_on: payload.started_on, ends_on: payload.ends_on };
-    if (kind === 'join' && !schedule) throw new Error('Kontrollera inbjudningslösenordet.');
+    if (kind === 'join' && (!payload.invite_code || !schedule)) throw new Error('Kontrollera inbjudningslösenordet.');
     const earlyJoin = kind === 'join' && schedule.start_on && schedule.today < schedule.start_on;
     if (schedule?.ends_on && schedule.ends_on < (schedule.today ?? home.today)) throw new Error('Utmaningen har avslutats.');
     if (!home.profile && !earlyJoin) {
@@ -1313,7 +1318,9 @@ const actions = {
   'reload-personal': refreshPersonal,
   'unlock-photos': showPhotoUnlock,
   'add-private-photo': showPrivatePhotoForm,
-  'take-private-photo': () => document.querySelector('#private-camera')?.click(),
+  'take-private-photo': openPrivateCamera,
+  'compare-private-photos': showPhotoComparison,
+  'play-private-photos': showPhotoPlayback,
   'choose-private-photo': () => document.querySelector('#private-file')?.click(),
   create: () => showLogin('create'),
   join: () => showLogin('join'),
@@ -1494,8 +1501,8 @@ document.addEventListener('change', async event => {
     syncInviteSchedule(event.target.form);
   }
   if (['private-camera', 'private-file'].includes(event.target.id) && event.target.files[0] && privatePhotoDraft) {
-    privatePhotoDraft = { id: randomId(), payload: null, file: event.target.files[0] };
-    document.querySelector('#private-file-label').textContent = privatePhotoDraft.file.name;
+    closePhotoActivity();
+    selectPrivatePhotoFile(event.target.files[0]);
     return;
   }
   if (event.target.id === 'chat-photo' && event.target.files[0]) {

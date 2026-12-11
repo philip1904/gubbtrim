@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const read = name => readFile(join(publicDir, name), 'utf8');
-const [page, css, data, personal, training, melt, app, brand, icon] = await Promise.all([
-  read('index.html'), read('styles.css'), read('data.js'), read('personal.js'), read('training.js'), read('melt.js'), read('app.js'),
+const [page, css, data, personal, photos, training, melt, app, brand, icon] = await Promise.all([
+  read('index.html'), read('styles.css'), read('data.js'), read('personal.js'), read('photos.js'), read('training.js'), read('melt.js'), read('app.js'),
   readFile(join(publicDir, 'assets/brand.webp')), readFile(join(publicDir, 'assets/icon-192.png')),
 ]);
 
@@ -23,7 +23,7 @@ const embeddedPage = page
   .replace(/  <link rel="(?:manifest|icon|apple-touch-icon)"[^\n]*\n/g, '')
   .replace('  <link rel="stylesheet" href="./styles.css">', '<style>\n' + css + '\n</style>')
   .replace(/  <script defer[^\n]*\n/g, '')
-  .replace('</body>', '<script>\n' + prelude + '\n' + data + '\n' + personal + '\n' + training + '\n' + melt + '\n' + app + '\n</script>\n</body>');
+  .replace('</body>', '<script>\n' + prelude + '\n' + data + '\n' + personal + '\n' + photos + '\n' + training + '\n' + melt + '\n' + app + '\n</script>\n</body>');
 
 const destination = process.argv[2] ?? './Gubbtrim_demo.html';
 await writeFile(destination, embeddedPage);
