@@ -278,9 +278,14 @@ declare
   start_kg numeric(5,1);
   target_kg numeric(5,1);
   weight numeric(5,1);
-  previous_weight numeric(5,1);
   fat numeric(4,1);
   muscle numeric(5,1);
+  weight_groups uuid[];
+  entry_group uuid;
+  prior_entry gubbtrim.entries%rowtype;
+  entry_weight numeric(5,1);
+  entry_fat numeric(4,1);
+  entry_muscle numeric(5,1);
   peer uuid;
   message_id uuid;
   parent_id uuid;
@@ -395,6 +400,33 @@ begin
     update gubbtrim.profiles set recovery_hash = extensions.digest(code, 'sha256') where id = me;
     return jsonb_build_object('recovery_code', code);
   end if;
+  if p_action = 'weighin_groups' then
+    return coalesce((
+      select jsonb_agg(jsonb_build_object('id', c.id, 'title', c.title,
+        'entry_from', greatest(m.joined_on, c.started_on)) order by c.title, c.id)
+      from gubbtrim.members m join gubbtrim.challenges c on c.id = m.challenge_id
+      where m.profile_id = me and today between greatest(m.joined_on, c.started_on) and c.ends_on
+        and (not c.require_start_weighin or m.start_confirmed_on is not null)
+    ), '[]'::jsonb);
+  end if;
+  if p_action = 'start_weight_suggestion' then
+    new_date := (p_payload->>'date')::date;
+    return jsonb_build_object('weight', coalesce(
+      (select e.weight from gubbtrim.entries e
+        left join lateral (
+          select w.id, w.changed_at from gubbtrim.weight_events w
+          where w.challenge_id = e.challenge_id and w.profile_id = e.profile_id and w.measured_on = e.measured_on
+          order by w.changed_at desc, w.id desc limit 1
+        ) as last_weighin on true
+        where e.profile_id = me and e.measured_on = new_date and e.measured_on <= today and e.weight is not null
+        order by coalesce(last_weighin.changed_at, e.updated_at) desc, last_weighin.id desc nulls last, e.challenge_id limit 1),
+      (select case when count(distinct m.start_kg) = 1 then min(m.start_kg) end
+        from gubbtrim.members m join gubbtrim.challenges c on c.id = m.challenge_id
+        where m.profile_id = me and new_date <= today and
+          ((c.require_start_weighin and m.start_confirmed_on is not null and c.started_on = new_date)
+           or (not c.require_start_weighin and m.joined_on = new_date)))
+    ));
+  end if;
   challenge_id := (p_payload->>'challenge_id')::uuid;
   select m.* into member from gubbtrim.members m where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
   if not found then
@@ -440,37 +472,65 @@ begin
           start_kg = gubbtrim_api.start_kg, target_kg = gubbtrim_api.target_kg, start_confirmed_on = today
     where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
   when 'entry' then
-    perform pg_advisory_xact_lock(hashtextextended(challenge_id::text, 0));
-    select c.* into strict challenge from gubbtrim.challenges c where c.id = challenge_id;
-    select m.* into strict member from gubbtrim.members m
-    where m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me;
-    if challenge.require_start_weighin and member.start_confirmed_on is null then
-      raise exception 'Registrera din vikt från startdagen först.';
-    end if;
     new_date := (p_payload->>'date')::date;
     weight := (p_payload->>'weight')::numeric;
     fat := (p_payload->>'fat')::numeric;
     muscle := (p_payload->>'muscle')::numeric;
-    if challenge.ends_on < today or new_date is null or new_date < greatest(member.joined_on, challenge.started_on)
-      or new_date > least(today, challenge.ends_on) then
+    if new_date is null or not isfinite(new_date) or new_date > today then
       raise exception 'Välj en dag under utmaningen fram till idag.';
     end if;
     if num_nonnulls(weight, fat, muscle) = 0 or weight not between 20 and 500
       or fat not between 0 and 100 or muscle not between 0 and 500 then
       raise exception 'Kontrollera dina mätvärden och fyll i minst ett värde.';
     end if;
-    select e.weight into previous_weight from gubbtrim.entries e
-    where e.challenge_id = gubbtrim_api.challenge_id and e.profile_id = me and e.measured_on = new_date;
-    insert into gubbtrim.entries as previous (challenge_id, profile_id, measured_on, weight, fat, muscle)
-    values (gubbtrim_api.challenge_id, me, new_date, gubbtrim_api.weight, gubbtrim_api.fat, gubbtrim_api.muscle)
-    on conflict on constraint entries_pkey do update set
-      weight = excluded.weight, fat = excluded.fat, muscle = excluded.muscle, updated_at = now()
-    where (previous.weight, previous.fat, previous.muscle)
-      is distinct from (excluded.weight, excluded.fat, excluded.muscle);
-    if weight is distinct from previous_weight then
-      insert into gubbtrim.weight_events(challenge_id, profile_id, measured_on, weight)
-      values (gubbtrim_api.challenge_id, me, new_date, gubbtrim_api.weight);
+    if p_payload ? 'challenge_ids' then
+      if jsonb_typeof(p_payload->'challenge_ids') is distinct from 'array' or weight is null then
+        raise exception 'Välj vilka utmaningar vikten ska sparas i.';
+      end if;
+      select array_agg(distinct id::uuid) into weight_groups
+      from jsonb_array_elements_text(p_payload->'challenge_ids') as selected(id);
+      if weight_groups is null or array_position(weight_groups, null) is not null then
+        raise exception 'Välj minst en utmaning.';
+      end if;
+    else
+      weight_groups := array[challenge_id];
     end if;
+    -- Take the existing per-challenge locks in the same order for every multi-group save.
+    for entry_group in
+      select id from unnest(weight_groups) as chosen(id)
+      union
+      select challenge_id where fat is not null or muscle is not null
+      order by 1
+    loop
+      perform pg_advisory_xact_lock(hashtextextended(entry_group::text, 0));
+      select m.* into member from gubbtrim.members m where m.challenge_id = entry_group and m.profile_id = me;
+      if not found then
+        raise exception 'Du behöver vara med i alla valda utmaningar.';
+      end if;
+      select c.* into strict challenge from gubbtrim.challenges c where c.id = entry_group;
+      if challenge.require_start_weighin and member.start_confirmed_on is null then
+        raise exception 'Registrera din vikt från startdagen först.';
+      end if;
+      if challenge.ends_on < today or new_date < greatest(member.joined_on, challenge.started_on)
+        or new_date > challenge.ends_on then
+        raise exception 'Välj en dag under utmaningen fram till idag.';
+      end if;
+      select e.* into prior_entry from gubbtrim.entries e
+      where e.challenge_id = entry_group and e.profile_id = me and e.measured_on = new_date;
+      entry_weight := case when entry_group = any(weight_groups) then weight else prior_entry.weight end;
+      entry_fat := case when entry_group = challenge_id then fat else prior_entry.fat end;
+      entry_muscle := case when entry_group = challenge_id then muscle else prior_entry.muscle end;
+      insert into gubbtrim.entries as previous (challenge_id, profile_id, measured_on, weight, fat, muscle)
+      values (entry_group, me, new_date, entry_weight, entry_fat, entry_muscle)
+      on conflict on constraint entries_pkey do update set
+        weight = excluded.weight, fat = excluded.fat, muscle = excluded.muscle, updated_at = now()
+      where (previous.weight, previous.fat, previous.muscle)
+        is distinct from (excluded.weight, excluded.fat, excluded.muscle);
+      if entry_weight is distinct from prior_entry.weight then
+        insert into gubbtrim.weight_events(challenge_id, profile_id, measured_on, weight)
+        values (entry_group, me, new_date, entry_weight);
+      end if;
+    end loop;
   when 'bump' then
     peer := (p_payload->>'profile_id')::uuid;
     if peer = me or not exists(select 1 from gubbtrim.members m

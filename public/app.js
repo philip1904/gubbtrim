@@ -769,6 +769,7 @@ async function syncInviteSchedule(form) {
   fieldset.disabled = fieldset.hidden;
   submit.textContent = beforeStart ? 'Gå med' : home.profile && schedule ? 'Gå med och lås mitt mål' :
     home.profile ? 'Gå med' : 'Skapa profil';
+  void suggestStartWeight(form, fieldset.hidden ? null : schedule.start_on);
   return schedule;
 }
 
@@ -781,6 +782,7 @@ function syncChallengeDates(form) {
     weights.hidden = future;
     weights.disabled = future;
     form.querySelector('[type=submit]').textContent = future ? 'Skapa utmaning' : 'Skapa och lås mitt mål';
+    void suggestStartWeight(form, future ? null : start);
   }
   form.querySelector('[data-start-note]').hidden = !future;
 }
@@ -798,7 +800,7 @@ function showLogin(kind, draft = {}) {
   const name = current ? '<p class="muted">Du är inloggad som ' + esc(current.name) + '.</p>' :
     '<label>Ditt namn<input name="name" maxlength="32" autocomplete="nickname" required></label>';
   const weights = current ? '<div class="form-pair">' + field('start_kg', 'Startvikt i kg', '', true, 'Syns för gruppen') +
-    field('target_kg', 'Målvikt i kg', '', true, 'Syns för gruppen') + '</div>' + weighTip +
+    field('target_kg', 'Målvikt i kg', '', true, 'Syns för gruppen') + '</div>' + startWeightSuggestion + weighTip +
     '<label class="check-label"><input type="checkbox" required>Jag har kontrollerat att startvikten och målvikten stämmer. De låses när jag bekräftar.</label>' : '';
   if (kind === 'join') {
     const challengeFields = '<label>Inbjudningslösenord<input name="invite_code" maxlength="40" autocapitalize="characters" spellcheck="false" value="' +
@@ -823,6 +825,60 @@ function showLogin(kind, draft = {}) {
 }
 
 const weighTip = '<details class="weigh-tip"><summary>Tips för invägning</summary><p>Väg dig gärna på morgonen, efter att du vaknat och helst efter toalettbesöket. Försök väga dig vid ungefär samma tid och under liknande förutsättningar varje gång. Ställ vågen direkt på ett hårt, plant golv. En matta kan påverka vad vågen visar.</p></details>';
+const startWeightSuggestion = '<div class="weighin-suggestion" data-start-weight-suggestion hidden></div>';
+
+async function suggestStartWeight(form, date) {
+  const slot = form.querySelector('[data-start-weight-suggestion]');
+  const input = form.elements.start_kg;
+  if (!slot || slot.dataset.date === (date ?? '')) return;
+  slot.dataset.date = date ?? '';
+  slot.hidden = true;
+  slot.replaceChildren();
+  if (!date || !home.challenges.length) return;
+  const result = await api.call('start_weight_suggestion', { date }).catch(() => null);
+  if (!form.isConnected || slot.dataset.date !== date || result?.weight == null) return;
+  const label = document.createElement('span');
+  label.textContent = 'Din sparade vikt från ' + formatDay(date, true);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn quiet';
+  button.textContent = 'Använd ' + formattedValue(result.weight) + ' kg';
+  button.addEventListener('click', () => {
+    input.value = formattedValue(result.weight);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  });
+  slot.append(label, button);
+  slot.hidden = false;
+}
+
+async function showWeighinGroups(form, origin) {
+  if (home.challenges.length < 2) return;
+  const picker = form.querySelector('[data-weighin-groups]');
+  const date = form.elements.date;
+  const weight = form.elements.weight;
+  const groups = await api.call('weighin_groups').catch(() => null);
+  if (!form.isConnected) return;
+  if (!groups) {
+    form.querySelector('[data-weighin-groups-error]').hidden = false;
+    return;
+  }
+  const updateVisibility = () => {
+    picker.hidden = !picker.querySelector('input') || !weight.value.trim();
+    picker.disabled = picker.hidden;
+  };
+  const updateGroups = () => {
+    const eligible = groups.filter(item => date.value >= item.entry_from);
+    const labels = eligible.length > 1 ? eligible.map(item =>
+      '<label class="check-label"><input type="checkbox" name="weight_group" value="' + esc(item.id) +
+      '"' + (item.id === origin ? ' checked' : '') + '>' + esc(item.title) + '</label>').join('') : '';
+    picker.innerHTML = '<legend>Spara vikten i</legend>' + labels;
+    updateVisibility();
+  };
+  date.addEventListener('input', updateGroups);
+  weight.addEventListener('input', updateVisibility);
+  updateGroups();
+}
 
 function showLog(date) {
   if (!group || !home.profile) return showLogin('join');
@@ -842,22 +898,27 @@ function showLog(date) {
       '<p class="muted" data-current-target>Din målvikt är ' + esc(number(goal, 1)) + ' kg.</p>' +
       '<div data-new-target hidden>' + field('target_kg', 'Ny målvikt i kg', '', false,
         'Din tidigare målvikt ligger vid eller över startvikten. Välj en lägre målvikt.') + '</div>';
-    return showDialog('Registrera startvikten', formMarkup('start_weighin',
+    showDialog('Registrera startvikten', formMarkup('start_weighin',
       '<p class="muted">Ange vad du vägde ' + esc(startDay) + '. Din startvikt syns för gruppen och låses när du sparar.</p>' +
       field('start_kg', 'Vikt från startdagen i kg', '', true) + goalField +
-      weighTip + '<label class="check-label"><input type="checkbox" required>Det här är min vikt från startdagen.</label>',
+      startWeightSuggestion + weighTip + '<label class="check-label"><input type="checkbox" required>Det här är min vikt från startdagen.</label>',
       goal === null ? 'Spara och lås startvikt och målvikt' : 'Spara och lås startvikten'));
+    void suggestStartWeight(dialog.querySelector('form'), group.challenge.started_on);
+    return;
   }
   const lastDay = home.today < group.challenge.ends_on ? home.today : group.challenge.ends_on;
   const day = date ?? lastDay;
   const entry = group.own.entries.find(item => item.date === day);
   showDialog(entry ? 'Rätta invägning' : 'Logga en invägning', formMarkup('entry',
-    '<p class="muted">Fyll i det du har mätt. Gruppen ser vikten. Bara du ser din fettprocent och muskelmassa.</p>' +
+    '<p class="muted">Gruppen ser vikten du sparar där. Dina andra mätvärden sparas privat i den här utmaningen.</p>' +
     '<label>Mätdatum<input name="date" type="date" value="' + day + '" min="' + group.own.joined_on +
     '" max="' + lastDay + '" required></label>' +
-    field('weight', 'Vikt i kg', entry?.weight) + weighTip +
+    field('weight', 'Vikt i kg', entry?.weight) +
+    '<fieldset class="form-grid weighin-groups" data-weighin-groups hidden disabled></fieldset>' +
+    '<p class="muted" data-weighin-groups-error hidden>Övriga utmaningar kunde inte hämtas. Du kan spara vikten här.</p>' + weighTip +
     '<div class="form-pair">' + field('fat', 'Fettprocent', entry?.fat, false, 'Bara du') + field('muscle', 'Muskelmassa i kg', entry?.muscle, false, 'Bara du') + '</div>',
     entry ? 'Spara ändringar' : 'Spara invägning'));
+  void showWeighinGroups(dialog.querySelector('form'), group.challenge.id);
 }
 
 function inviteLink() {
@@ -1275,13 +1336,18 @@ async function handleForm(form) {
     const entry = { challenge_id: group.challenge.id, date: values.get('date'),
       weight: decimal(values, 'weight', 20, 500), fat: decimal(values, 'fat', 0, 100), muscle: decimal(values, 'muscle', 0, 500) };
     if ([entry.weight, entry.fat, entry.muscle].every(value => value === null)) throw new Error('Fyll i minst ett mätvärde.');
+    if (entry.weight !== null && !form.querySelector('[data-weighin-groups]').disabled) {
+      entry.challenge_ids = values.getAll('weight_group');
+      if (!entry.challenge_ids.length) throw new Error('Välj minst en utmaning att spara vikten i.');
+    }
     await api.call('entry', entry);
     dialog.close();
     view = 'profile';
     ownMetric = entry.weight !== null ? 'weight' : entry.fat !== null ? 'fat' : 'muscle';
     ownPlaybackDate = null;
-    await loadGroup(entry.challenge_id);
-    toast('Din invägning är sparad.');
+    const chosen = entry.challenge_ids ?? [entry.challenge_id];
+    await loadGroup(chosen.includes(entry.challenge_id) ? entry.challenge_id : chosen[0]);
+    toast(chosen.length > 1 ? 'Vikten är sparad i ' + chosen.length + ' utmaningar.' : 'Din invägning är sparad.');
   }
 }
 
@@ -1521,6 +1587,7 @@ document.addEventListener('change', async event => {
     const form = event.target.form;
     const entry = group.own.entries.find(item => item.date === event.target.value);
     for (const key of ['weight', 'fat', 'muscle']) form.elements[key].value = formattedValue(entry?.[key]);
+    form.elements.weight.dispatchEvent(new Event('input'));
     form.querySelector('[type=submit]').textContent = entry ? 'Spara ändringar' : 'Spara invägning';
   }
 });

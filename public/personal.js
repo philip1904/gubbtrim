@@ -42,6 +42,8 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
       '</strong>. Om du väger dig på startdagen kan du lägga in den vikten i efterhand.</p>' : '') +
     '<p>Du anger en startvikt och en målvikt. De låses när du har bekräftat dem. Sedan loggar du vikten när det passar dig, ' +
     'till exempel varje dag, en gång i veckan eller varannan vecka.</p>' +
+    '<p>Är du med i flera utmaningar kan du spara en invägning i flera grupper på en gång. ' +
+    'Du väljer vilka grupper som får vikten.</p>' +
     '<h3>Det här kan kompisarna se</h3><p>Gruppen kan se din <strong>startvikt, målvikt, dina loggade vikter, ' +
     'hur vikten har förändrats och hur långt du har kvar till målet i kg och procent</strong>. ' +
     'Tryck på en kompis för att se viktkurvan eller spela upp allas viktresor samtidigt. ' +

@@ -1,4 +1,4 @@
-const cacheName = 'gubbtrim-shell-v10';
+const cacheName = 'gubbtrim-shell-v11';
 const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './melt.js', './app.js',
   './manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png',
   './assets/icon-192.png', './assets/icon-512.png'];

@@ -391,6 +391,10 @@ class DemoGubbtrim {
     const today = todayInSweden();
     let profile = store.profiles.find(item => item.id === savedJson(demoSessionKey, null));
     const visible = () => store.groups.filter(group => group.members.some(member => member.id === profile?.id));
+    const activeMember = item => item.members.find(member => member.id === profile?.id);
+    const entryFrom = (item, member) => member.joined_on > item.started_on ? member.joined_on : item.started_on;
+    const canWeigh = (item, member, date) => member && member.start_kg !== null && today <= item.ends_on &&
+      date && date <= today && date >= entryFrom(item, member);
     const save = () => writeJson(demoDatabaseKey, store);
     if (action === 'home') return {
       today, profile: profile ? { id: profile.id, name: profile.name, guide_seen: profile.guide_seen } : null,
@@ -450,6 +454,25 @@ class DemoGubbtrim {
       save();
       return { recovery_code: profile.recovery };
     }
+    if (action === 'weighin_groups') return visible().flatMap(item => {
+      const current = activeMember(item);
+      return canWeigh(item, current, today) ? [{ id: item.id, title: item.title, entry_from: entryFrom(item, current) }] : [];
+    });
+    if (action === 'start_weight_suggestion') {
+      const { date } = payload;
+      if (!date || date > today) return { weight: null };
+      const entries = visible().flatMap(item => activeMember(item).entries)
+        .filter(entry => entry.date === date && entry.weight != null)
+        .sort((a, b) => (b.weighed_at ?? b.changed).localeCompare(a.weighed_at ?? a.changed));
+      if (entries.length) return { weight: entries[0].weight };
+      const readings = visible().flatMap(item => {
+        const current = activeMember(item);
+        const baseline = item.require_start_weighin ? item.started_on : current.joined_on;
+        return baseline === date ? [current.start_kg] : [];
+      });
+      const distinct = new Set(readings.filter(value => value != null));
+      return { weight: distinct.size === 1 ? distinct.values().next().value : null };
+    }
     const member = group?.members.find(item => item.id === profile.id);
     if (!member) throw new Error('Du behöver vara med i gruppen.');
     if (action === 'start_weighin') {
@@ -486,11 +509,25 @@ class DemoGubbtrim {
         reactions: message.reactions.map(id => ({ id, name: group.members.find(item => item.id === id).name })) };
     });
     if (action === 'entry') {
-      if (member.start_kg === null || group.ends_on < today || payload.date < group.started_on ||
-        payload.date < member.joined_on || payload.date > today)
-        throw new Error('Välj en dag under utmaningen fram till idag.');
-      const entry = { date: payload.date, weight: payload.weight, fat: payload.fat, muscle: payload.muscle, changed: today };
-      member.entries = member.entries.filter(item => item.date !== entry.date).concat(entry).sort((a, b) => a.date.localeCompare(b.date));
+      const { date, weight = null, fat = null, muscle = null, challenge_ids: ids } = payload;
+      if (ids !== undefined && (!Array.isArray(ids) || !ids.length || weight === null))
+        throw new Error('Välj vilka utmaningar vikten ska sparas i.');
+      const weightGroups = new Set(ids ?? [group.id]);
+      const updates = new Set(weightGroups);
+      if (fat !== null || muscle !== null) updates.add(group.id);
+      const entries = Array.from(updates, id => {
+        const item = store.groups.find(target => target.id === id);
+        const current = item && activeMember(item);
+        if (!current) throw new Error('Du behöver vara med i alla valda utmaningar.');
+        if (!canWeigh(item, current, date)) throw new Error('Välj en dag under utmaningen fram till idag.');
+        const prior = current.entries.find(entry => entry.date === date);
+        const nextWeight = weightGroups.has(id) ? weight : prior?.weight ?? null;
+        const weighedAt = prior?.weight === nextWeight ? prior.weighed_at ?? prior.changed : new Date().toISOString();
+        return { current, entry: { date, changed: today, weighed_at: weighedAt, weight: nextWeight,
+          fat: id === group.id ? fat : prior?.fat ?? null, muscle: id === group.id ? muscle : prior?.muscle ?? null } };
+      });
+      for (const { current, entry } of entries)
+        current.entries = current.entries.filter(item => item.date !== date).concat(entry).sort((a, b) => a.date.localeCompare(b.date));
     }
     if (action === 'end_date') {
       if (profile.id !== group.owner_id || group.ends_on < today ||
