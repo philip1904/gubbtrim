@@ -754,17 +754,17 @@ async function syncInviteSchedule(form) {
   const note = form.querySelector('[data-invite-schedule]');
   const fieldset = form.querySelector('[data-invite-fields]');
   const submit = form.querySelector('[type=submit]');
-  const blocked = !!schedule?.start_on && schedule.today < schedule.start_on;
+  const beforeStart = schedule?.start_on && schedule.today < schedule.start_on;
   form.elements.start_measured_on.value = schedule?.start_on ?? '';
-  const status = schedule?.start_on ? (blocked
-    ? 'Anmälan öppnar ' + formatStartDay(schedule.start_on) + '. Väg dig den dagen.'
+  const status = schedule?.start_on ? (beforeStart
+    ? 'Gå med nu och peppa gruppen. Startinvägningen öppnar ' + formatStartDay(schedule.start_on) + '.'
     : 'Ange din vikt från ' + formatStartDay(schedule.start_on) + ' som startvikt.') : '';
   note.hidden = !status && !schedule?.title;
   note.textContent = [schedule?.title, status].filter(Boolean).join(' · ');
-  fieldset.hidden = blocked;
-  fieldset.disabled = blocked;
-  form.dataset.inviteBlocked = String(blocked);
-  submit.disabled = blocked || form.dataset.submitting === 'true';
+  fieldset.hidden = !schedule || !!beforeStart;
+  fieldset.disabled = fieldset.hidden;
+  submit.textContent = beforeStart ? 'Gå med' : home.profile && schedule ? 'Gå med och lås mitt mål' :
+    home.profile ? 'Gå med' : 'Skapa profil';
   return schedule;
 }
 
@@ -801,8 +801,8 @@ function showLogin(kind, draft = {}) {
       esc(draft.invite_code) + '" required></label>' + (inviteId ? '<input type="hidden" name="challenge_id" value="' + esc(inviteId) + '">' : '') +
       '<input type="hidden" name="start_measured_on"><p class="muted" data-invite-schedule hidden></p>';
     showDialog(current ? 'Gå med i utmaningen' : 'Skapa din profil',
-      formMarkup(kind, name + challengeFields + '<fieldset data-invite-fields class="form-grid">' + weights + '</fieldset>',
-        current ? 'Gå med och lås mitt mål' : 'Skapa profil'));
+      formMarkup(kind, name + challengeFields + '<fieldset data-invite-fields class="form-grid" hidden disabled>' + weights + '</fieldset>',
+        current ? 'Gå med' : 'Skapa profil'));
     if (inviteId || draft.invite_code) void syncInviteSchedule(dialog.querySelector('form'));
     return;
   }
@@ -869,6 +869,7 @@ function inviteText() {
   return 'Häng med i ' + challenge.title + ' på Gubbtrim! 👊\n' +
     'Gå med här ' + inviteLink() + '\n' +
     'Inbjudningslösenord ' + challenge.invite_code + '\n' +
+    (challenge.require_start_weighin && todayInSweden() < challenge.started_on ? 'Ni kan gå med och chatta redan nu.\n' : '') +
     (challenge.require_start_weighin ? 'Startinvägning ' + formatStartDay(challenge.started_on) + '. Ange vikten från den dagen.\n' : '') +
     'Vi kör till och med ' + formatDay(challenge.ends_on, true) + '.';
 }
@@ -1111,7 +1112,7 @@ async function loadGroup(id, initial = false) {
   void refreshTraining();
 }
 
-async function bootstrap(wanted) {
+async function bootstrap(wanted, recoveryCode = null) {
   const previous = home.profile?.id;
   home = await api.call('home');
   if (home.profile?.id !== previous) {
@@ -1130,7 +1131,8 @@ async function bootstrap(wanted) {
     render();
   }
   const next = invite && !choices.includes(invite) && !wanted ? () => showLogin('join') : null;
-  if (home.profile && !home.profile.guide_seen) showWelcomeGuide({ required: true, next });
+  if (home.profile && !home.profile.guide_seen) showWelcomeGuide({ required: true, next, recoveryCode });
+  else if (recoveryCode) showRecovery(recoveryCode);
   else next?.();
 }
 
@@ -1207,11 +1209,9 @@ async function handleForm(form) {
     const schedule = kind === 'join' ? await syncInviteSchedule(form) :
       { title: payload.title, started_on: payload.started_on, start_on: payload.started_on, ends_on: payload.ends_on };
     if (kind === 'join' && !schedule) throw new Error('Kontrollera inbjudningslösenordet.');
-    if (kind === 'join' && schedule.start_on && schedule.today < schedule.start_on) {
-      throw new Error('Anmälan öppnar ' + formatStartDay(schedule.start_on) + '.');
-    }
+    const earlyJoin = kind === 'join' && schedule.start_on && schedule.today < schedule.start_on;
     if (schedule?.ends_on && schedule.ends_on < (schedule.today ?? home.today)) throw new Error('Utmaningen har avslutats.');
-    if (!home.profile) {
+    if (!home.profile && !earlyJoin) {
       const result = await api.call('register', { name: payload.name });
       home = await api.call('home');
       render();
@@ -1219,20 +1219,24 @@ async function handleForm(form) {
         recoveryCode: result.recovery_code, next: () => showLogin(kind, payload) });
       return;
     }
-    if (!futureCreate) {
+    if (!futureCreate && !earlyJoin) {
+      const weights = new FormData(form);
       payload.start_measured_on = schedule.start_on ?? null;
-      payload.start_kg = decimal(values, 'start_kg', 20, 500);
-      payload.target_kg = decimal(values, 'target_kg', 20, 500);
+      payload.start_kg = decimal(weights, 'start_kg', 20, 500);
+      payload.target_kg = decimal(weights, 'target_kg', 20, 500);
       if (!payload.start_kg || !payload.target_kg || payload.target_kg >= payload.start_kg)
         throw new Error('Fyll i startvikt och en lägre målvikt.');
+      const confirmed = form.querySelector('input[type="checkbox"][required]');
+      if (confirmed && !confirmed.checked) throw new Error('Bekräfta att startvikten och målvikten stämmer.');
     }
     const result = await api.call(kind, payload);
     dialog.close();
     clearInvite();
     try {
-      await bootstrap(result.challenge_id);
-    } finally {
+      await bootstrap(result.challenge_id, result.recovery_code);
+    } catch (error) {
       if (result.recovery_code) showRecovery(result.recovery_code);
+      throw error;
     }
     return;
   }
@@ -1443,7 +1447,7 @@ document.addEventListener('submit', event => {
     } else toast(error.message || 'Något gick fel.', true);
   }).finally(() => {
     delete form.dataset.submitting;
-    submit.disabled = form.dataset.inviteBlocked === 'true';
+    submit.disabled = false;
   });
 });
 document.addEventListener('input', event => {

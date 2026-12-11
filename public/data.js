@@ -413,16 +413,17 @@ class DemoGubbtrim {
     let group = store.groups.find(item => item.id === payload.challenge_id);
     if (action === 'join' || action === 'create') {
       const starts = payload.started_on ?? today;
-      const deferred = action === 'create' && starts > today;
-      if (!deferred && !(payload.start_kg > payload.target_kg)) throw new Error('Välj en målvikt som är lägre än startvikten.');
+      let deferred = action === 'create' && starts > today;
       let newCode;
       if (action === 'join') {
         group = store.groups.find(item => compactCode(item.invite_code) === compactCode(payload.invite_code)
           && (!payload.challenge_id || item.id === payload.challenge_id));
         if (!group || group.ends_on < today) throw new Error('Gruppen hittades inte eller har avslutats.');
-        if (group.require_start_weighin && (today < group.started_on || payload.start_measured_on !== group.started_on))
+        deferred = group.require_start_weighin && today < group.started_on;
+        if (group.require_start_weighin && !deferred && payload.start_measured_on !== group.started_on)
           throw new Error('Ange vikten från utmaningens startdag.');
       }
+      if (!deferred && !(payload.start_kg > payload.target_kg)) throw new Error('Välj en målvikt som är lägre än startvikten.');
       if (!profile) {
         profile = { id: randomId(), name: payload.name, recovery: randomHex(16) };
         store.profiles.push(profile);

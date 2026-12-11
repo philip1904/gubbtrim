@@ -35,7 +35,10 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     '<p><strong>I gruppen delar vi viktresan. På Min sida kan du också följa dina mått, din fettprocent och din muskelmassa ' +
     'eller spara egna bilder. Allt det är frivilligt och syns bara för dig.</strong></p>' +
     '<h3>Så börjar du</h3>' +
-    (startWeighin ? '<p>Startvikten är den vikt du hade <strong>' + esc(formatStartDay(startWeighin)) +
+    (startWeighin && startWeighin > (schedule.today ?? home.today) ?
+      '<p>Ni kan börja peppa varandra i chatten redan före start. Startinvägningen öppnar <strong>' +
+      esc(formatStartDay(startWeighin)) + '</strong>. Det är den dagens vikt som gäller.</p>' :
+      startWeighin ? '<p>Startvikten är den vikt du hade <strong>' + esc(formatStartDay(startWeighin)) +
       '</strong>. Om du väger dig på startdagen kan du lägga in den vikten i efterhand.</p>' : '') +
     '<p>Du anger en startvikt och en målvikt. De låses när du har bekräftat dem. Sedan loggar du vikten när det passar dig, ' +
     'till exempel varje dag, en gång i veckan eller varannan vecka.</p>' +

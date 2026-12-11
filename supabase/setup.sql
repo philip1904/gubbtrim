@@ -334,15 +334,6 @@ begin
   if p_action in ('create', 'join') then
     scheduled := p_action = 'create' and p_payload->>'started_on' is not null;
     challenge_start := case when scheduled then (p_payload->>'started_on')::date else today end;
-    defer_weighin := p_action = 'create' and challenge_start > today;
-    if not defer_weighin then
-      start_kg := (p_payload->>'start_kg')::numeric;
-      target_kg := (p_payload->>'target_kg')::numeric;
-      if start_kg is null or target_kg is null or start_kg not between 20 and 500
-        or target_kg not between 20 and 500 or target_kg >= start_kg then
-        raise exception 'Fyll i startvikt och en lägre målvikt.';
-      end if;
-    end if;
     if p_action = 'create' then
       name_value := btrim(coalesce(p_payload->>'title', ''));
       new_date := (p_payload->>'ends_on')::date;
@@ -371,13 +362,18 @@ begin
     if challenge.ends_on < today then
       raise exception 'Utmaningen har avslutats.';
     end if;
-    if p_action = 'join' and challenge.require_start_weighin then
-      if today < challenge.started_on then
-        raise exception 'Anmälan öppnar %. Väg dig på startdagen.', to_char(challenge.started_on, 'DD/MM');
+    defer_weighin := challenge.require_start_weighin and today < challenge.started_on;
+    if not defer_weighin then
+      start_kg := (p_payload->>'start_kg')::numeric;
+      target_kg := (p_payload->>'target_kg')::numeric;
+      if start_kg is null or target_kg is null or start_kg not between 20 and 500
+        or target_kg not between 20 and 500 or target_kg >= start_kg then
+        raise exception 'Fyll i startvikt och en lägre målvikt.';
       end if;
-      if (p_payload->>'start_measured_on') is distinct from challenge.started_on::text then
-        raise exception 'Öppna inbjudan eller uppdatera appen och ange din vikt från %.', to_char(challenge.started_on, 'DD/MM');
-      end if;
+    end if;
+    if p_action = 'join' and challenge.require_start_weighin and not defer_weighin
+      and (p_payload->>'start_measured_on') is distinct from challenge.started_on::text then
+      raise exception 'Öppna inbjudan eller uppdatera appen och ange din vikt från %.', to_char(challenge.started_on, 'DD/MM');
     end if;
     insert into gubbtrim.members(challenge_id, profile_id, joined_on, start_kg, target_kg, color, start_confirmed_on)
     select gubbtrim_api.challenge_id, me, today, gubbtrim_api.start_kg, gubbtrim_api.target_kg, count(*)::integer,
