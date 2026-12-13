@@ -304,3 +304,78 @@ function meltPhotoReaction(line) {
     '" data-melt-day="' + esc(melt.day) + '" alt=""><figcaption class="melt-reaction-quote">' +
     '<strong>Melt Reynolds</strong>' + esc(line) + '</figcaption></figure>';
 }
+
+const meltGroupLines = [
+  [0, 'Glaset är tomt och snacket är på topp. Helt enligt schema, gubbar.'],
+  [4, 'Det rör på sig. Försiktigt nu så att ingen råkar anstränga sig.'],
+  [8, 'Vi har fått upp farten. En snigel med bråttom hade blivit nervös.'],
+  [10, 'Vi har börjat, gubbar. Jag höll nästan på att tro att gruppchatten var själva träningsformen.'],
+  [14, 'Så där ja. Nu har vi mer i glaset än jag hade i tanken efter benpasset.'],
+  [18, 'Kurvan går ner. Dags att stryka det från listan över saker ni bara snackar om.'],
+  [22, 'Glaset fylls. Jag hade tagit åt mig äran om jag kunde visa en enda jävla invägning.'],
+  [25, 'En fjärdedel avklarad. Imponerande för ett gäng som brukar behöva paus mitt i uppvärmningen.'],
+  [28, 'Det här börjar likna ett lagarbete. Till och med soffan har slutat räkna med er.'],
+  [32, 'Det finns mer driv här än vid julbuffén. Och då har jag sett er med en tom tallrik.'],
+  [36, 'Jag skojade om er disciplin. Nu får jag tydligen hitta ett nytt skämt.'],
+  [40, 'Nu börjar det se ut som ett projekt med budget. Vilken jävla överraskning.'],
+  [44, 'Jag tog fram soffkudden som stöd. Mest för att kunna titta utan att bli yr av tempot.'],
+  [48, 'Snart halvvägs. Jag värmde upp för att skåla och drog nästan ryggen.'],
+  [50, 'Halvfullt glas. Fullt godkänt. Fan vad ni är snygga när ni samarbetar.'],
+  [54, 'Över halva. Nu räcker det att göra samma sak igen. Lätt för mig att säga. Jag sitter ner.'],
+  [58, 'Jag tänkte dra ett pappaskämt. Ni verkar ha fullt upp med att dra ner gruppsnittet.'],
+  [62, 'Det där är bättre grupptaktik än när alla ska dela på en charkbricka.'],
+  [66, 'Det börjar bli svårt att vara dryg. Jag har ringt runt och kollat om någon kan täcka mitt pass.'],
+  [70, 'Jag hörde ett knak. Det var min sista ursäkt som gick av.'],
+  [75, 'Tre fjärdedelar. För första gången i en gruppchatt har folk gjort mer än de lovat.'],
+  [80, 'Det börjar se farligt välplanerat ut. Vem av er har smugit in en vuxen?'],
+  [85, 'Nu ser jag mållinjen. Jag vinkade. Den sa åt mig att passa glaset.'],
+  [92, 'Sista biten. Skruva åt skärpet och låt mig behålla det lilla som är kvar av min attityd.'],
+  [100, 'Skål, gubbar. Den här rundan tog vi tillsammans. Snyggt jobbat, era jävlar.'],
+];
+
+function meltGroupCard() {
+  const avatar = brandAsset('melt/06-lor-ol.webp');
+  const scale = ['100 %', '75 %', '50 %', '25 %', '0 %'].map(mark => '<span>' + mark + '</span>').join('');
+  return '<section id="melt-group-card" class="card melt-group-card" aria-labelledby="melt-group-title">' +
+    '<div class="melt-glass-view" role="progressbar" aria-label="Andel av gruppmålet uppnådd" aria-valuemin="0" aria-valuemax="100">' +
+    '<div class="melt-glass-measure" aria-hidden="true"><div class="melt-glass-vessel">' +
+    '<div class="melt-glass-inner"><div class="melt-glass-beer"><span class="melt-glass-foam"></span>' +
+    '<i></i><i></i><i></i><i></i><i></i><i></i></div></div><i class="melt-glass-rim"></i></div>' +
+    '<div class="melt-glass-scale">' + scale + '</div></div></div>' +
+    '<div class="melt-group-content"><h2 id="melt-group-title">Melts ölglas</h2>' +
+    '<p class="melt-group-percent" data-melt-group-percent></p><p data-melt-group-total class="muted"></p></div>' +
+    '<figure class="melt-reaction-body melt-photo-reaction"><img src="' + esc(avatar) + '" alt="">' +
+    '<figcaption class="melt-reaction-quote" data-melt-group-line></figcaption></figure></section>';
+}
+
+function updateMeltGroupCard(snapshot) {
+  const card = document.querySelector('#melt-group-card');
+  if (!card) return;
+  const glass = card.querySelector('.melt-glass-view');
+  const percentLabel = card.querySelector('[data-melt-group-percent]');
+  const totalLabel = card.querySelector('[data-melt-group-total]');
+  const quote = card.querySelector('[data-melt-group-line]');
+  const goal = snapshot?.goal;
+  if (!Number.isFinite(goal) || goal <= 0 || !Number.isFinite(snapshot.lost)) {
+    glass.style.setProperty('--beer-level', '0%');
+    glass.dataset.complete = 'false';
+    glass.removeAttribute('aria-valuenow');
+    glass.setAttribute('aria-valuetext', 'Inväntar gruppens första avstämning');
+    percentLabel.textContent = '';
+    totalLabel.textContent = 'Glaset fylls efter första avstämningen.';
+    quote.textContent = meltGroupLines[0][1];
+    return;
+  }
+
+  const lost = Math.max(0, snapshot.lost);
+  const level = Math.min(100, 100 * lost / goal);
+  const percent = Math.floor(level);
+  const line = meltGroupLines.findLast(([threshold]) => threshold <= percent)[1];
+  glass.style.setProperty('--beer-level', level + '%');
+  glass.dataset.complete = String(percent === 100);
+  glass.setAttribute('aria-valuenow', String(percent));
+  glass.setAttribute('aria-valuetext', number(percent) + ' procent av gruppmålet');
+  percentLabel.textContent = number(percent) + ' % av målet';
+  totalLabel.textContent = number(lost) + ' av ' + number(goal) + ' kg ner tillsammans';
+  quote.textContent = line;
+}

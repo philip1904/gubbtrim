@@ -450,3 +450,100 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .melt-photo-reaction strong { display: block; margin-bottom: 4px; }
 .card > .melt-photo-reaction { margin-bottom: 14px; }
 [data-photo-reaction]:empty { display: none; }
+
+.melt-group-card {
+  display: grid;
+  grid-template-columns: minmax(0, clamp(112px, 30%, 208px)) minmax(0, 1fr);
+  gap: clamp(11px, 3vw, 29px);
+  align-items: center;
+  background: radial-gradient(ellipse at 10% 70%, #1d4142, transparent 75%), var(--panel);
+}
+.melt-group-content h2 { margin-bottom: 5px; }
+.melt-group-percent { color: var(--yellow); font-size: clamp(1.34rem, 3.6vw, 2.45rem); font-weight: 850; line-height: 1.1; }
+.melt-group-percent:empty { display: none; }
+.melt-group-content .muted { margin: 4px 0 10px; }
+.melt-group-card > .melt-photo-reaction { grid-column: 1 / -1; margin: 0; }
+.melt-glass-view {
+  min-height: clamp(148px, 26vw, 218px);
+  display: grid;
+  place-items: center;
+  border: 1px solid #3a5b64;
+  border-radius: 17px;
+  background: radial-gradient(ellipse at 42% 73%, #3b5744 0%, #142f35 55%, #102930 100%);
+}
+.melt-glass-measure { position: relative; width: min(100% - 13px, 148px); height: clamp(127px, 23vw, 190px); }
+.melt-glass-vessel { isolation: isolate; position: absolute; inset: 3px 34px 8px 0; }
+.melt-glass-vessel::before, .melt-glass-vessel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(0 0, 100% 0, 88% 100%, 12% 100%);
+}
+.melt-glass-vessel::before { background: linear-gradient(110deg, #d6f1ee, #527981 67%, #c1e3df 98%); }
+.melt-glass-vessel::after {
+  z-index: 1;
+  background: linear-gradient(102deg, transparent 9%, #efffff83 16%, transparent 20%, transparent 80%, #d7ffe74a 87%, transparent 91%);
+}
+.melt-glass-inner {
+  position: absolute;
+  inset: 3px 3px 4px;
+  clip-path: polygon(0 0, 100% 0, 88% 100%, 12% 100%);
+  background: linear-gradient(100deg, #71838444, #172b3777 48%, #3a60696b 97%), #1a3840;
+  overflow: hidden;
+}
+.melt-glass-rim { position: absolute; z-index: 2; top: -1px; inset-inline: -1px; height: 6px; border: 1px solid #edfffa; border-radius: 50%; background: #d3eee65c; }
+.melt-glass-beer {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--beer-level, 0%);
+  overflow: hidden;
+  background: linear-gradient(113deg, #fad978 1%, #ffba26 22%, #d58112 58%, #ad4b08 100%);
+  box-shadow: inset 0 -12px 24px #d077167a;
+  transition: height .48s cubic-bezier(.22,.77,.3,1);
+}
+.melt-glass-view[aria-valuenow] .melt-glass-beer { animation: melt-glass-fill .75s cubic-bezier(.22,.77,.3,1); }
+@keyframes melt-glass-fill { from { height: 0; } }
+.melt-glass-foam {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  inset-inline: 0;
+  height: 8px;
+  background: radial-gradient(ellipse at 15% 50%, #fff8d3 25%, transparent 76%),
+    radial-gradient(ellipse at 75% 15%, #fffde9 35%, transparent 80%), linear-gradient(#fff7d9, #f8d68d);
+  border-radius: 0 0 45% 21%;
+  transition: height .4s ease;
+}
+.melt-glass-view[data-complete="true"] .melt-glass-foam { height: 20px; }
+.melt-glass-beer i {
+  position: absolute;
+  bottom: -6px;
+  left: 22%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fff4bdab;
+  animation: melt-glass-bubble 4.1s linear infinite;
+  animation-delay: -1.3s;
+}
+.melt-glass-beer i:nth-of-type(2) { left: 29%; width: 3px; height: 3px; animation-duration: 4.7s; animation-delay: -3.3s; }
+.melt-glass-beer i:nth-of-type(3) { left: 42%; animation-duration: 3.9s; animation-delay: -.9s; }
+.melt-glass-beer i:nth-of-type(4) { left: 57%; width: 3px; height: 3px; animation-duration: 5.2s; animation-delay: -4.3s; }
+.melt-glass-beer i:nth-of-type(5) { left: 66%; width: 5px; height: 5px; animation-duration: 4.5s; animation-delay: -1.7s; }
+.melt-glass-beer i:nth-of-type(6) { left: 76%; width: 3px; height: 3px; animation-duration: 5.4s; animation-delay: -3.3s; }
+@keyframes melt-glass-bubble { from { transform: translateY(0); opacity: .8; } to { transform: translateY(-195px); opacity: 0; } }
+.melt-glass-scale {
+  position: absolute;
+  inset: 1px 0 5px auto;
+  width: 29px;
+  display: flex;
+  justify-content: space-between;
+  flex-direction: column;
+  white-space: nowrap;
+  font-size: .66rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.melt-glass-scale span::before { content: ""; display: inline-block; vertical-align: middle; width: 3px; margin-right: 2px; border-top: 1px solid #83a2a3; }
+@media (prefers-reduced-motion: reduce) { .melt-glass-beer i { display: none; } }

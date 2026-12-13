@@ -238,7 +238,8 @@ function groupView() {
     '<div class="graph-wrap" id="friends-chart"></div><div class="chart-note" id="friends-tip"></div>' +
     '<div class="play-controls" id="group-controls"></div></section>';
   return first + startWeighinCard() + '<div class="workout-slot" id="workout-card"></div>' +
-    hero + '<div id="training-feed"></div><div class="graph-grid">' + charts + friends + '</div><div class="workout-slot" id="workout-standings"></div>';
+    hero + meltGroupCard() + '<div id="training-feed"></div><div class="graph-grid">' + charts + friends +
+    '</div><div class="workout-slot" id="workout-standings"></div>';
 }
 
 function renderWorkout() {
@@ -524,6 +525,7 @@ function graph(target, spec) {
 }
 
 function updateTeamStats(snapshot) {
+  updateMeltGroupCard(snapshot);
   const target = document.querySelector('#team-stats');
   const milestone = document.querySelector('#milestone');
   if (!target || !milestone) return;
