@@ -26,6 +26,8 @@ jobs:
           GUBBTRIM_SUPABASE_URL: ${{ vars.GUBBTRIM_SUPABASE_URL }}
           GUBBTRIM_SUPABASE_PUBLISHABLE_KEY: ${{ vars.GUBBTRIM_SUPABASE_PUBLISHABLE_KEY }}
         run: node scripts/configure.mjs
+      - name: Packa Gubbtrims start- och återställningssida
+        run: node scripts/bundle-pages.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

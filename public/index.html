@@ -23,9 +23,20 @@
   <script defer src="./app.js"></script>
 </head>
 <body>
-  <div id="app"><p class="startup">Öppnar Gubbtrim …</p></div>
+  <div id="app"><div class="startup" id="startup" style="padding: 20px; text-align: center"><div>
+    <p role="status">Öppnar Gubbtrim …</p>
+    <a class="btn primary" href="./oppna.html" style="margin-top: 12px" hidden>Öppna Gubbtrim igen</a>
+  </div></div></div>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="notice" role="status" aria-live="polite"></div>
   <noscript>Slå på JavaScript för att använda Gubbtrim.</noscript>
+  <script>
+    setTimeout(() => {
+      const startup = document.getElementById('startup');
+      if (!startup) return;
+      startup.querySelector('p').textContent = 'Gubbtrim tar längre tid än väntat att öppna.';
+      startup.querySelector('a').hidden = false;
+    }, 10000);
+  </script>
 </body>
 </html>

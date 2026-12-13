@@ -1,12 +1,38 @@
-const cacheName = 'gubbtrim-shell-v17';
-const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './melt.js', './app.js',
-  './notifications.js',
-  './manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png',
-  './assets/icon-192.png', './assets/icon-512.png'];
-const shellUrls = new Set(shell.map(path => new URL(path, self.registration.scope).href));
+const cacheName = 'gubbtrim-shell-v18';
+const scope = new URL(self.registration.scope);
+const homeUrl = new URL('./', scope).href;
+const indexUrl = new URL('./index.html', scope).href;
+const sourceFiles = ['./styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './melt.js',
+  './notifications.js', './app.js'];
+const assets = ['./manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png'];
+const shellUrls = new Set([homeUrl, indexUrl, ...[...sourceFiles, ...assets].map(path => new URL(path, scope).href)]);
+
+async function usableResponse(response) {
+  return response?.ok && (await response.clone().arrayBuffer()).byteLength > 0;
+}
+
+async function fetchFile(request, options) {
+  const response = await fetch(request, options);
+  if (!await usableResponse(response)) throw new Error('Empty or unavailable Gubbtrim file');
+  return response;
+}
+
+async function installShell() {
+  const cache = await caches.open(cacheName);
+  const index = await fetchFile(indexUrl, { cache: 'reload' }).catch(() => fetchFile(homeUrl, { cache: 'reload' }));
+  const bundled = (await index.clone().text()).includes('<meta name="gubbtrim-bundled" content="yes">');
+  await Promise.all([cache.put(homeUrl, index.clone()), cache.put(indexUrl, index)]);
+  const save = async path => {
+    const url = new URL(path, scope).href;
+    await cache.put(url, await fetchFile(url, { cache: 'reload' }));
+  };
+  if (!bundled) await Promise.all(sourceFiles.map(save));
+  await Promise.allSettled(assets.map(save));
+  await self.skipWaiting();
+}
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
+  event.waitUntil(installShell());
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
@@ -16,19 +42,30 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   url.search = '';
   if (!shellUrls.has(url.href) && !/^assets\/melt\/[a-z0-9-]+\.webp$/.test(url.pathname.slice(scope.pathname.length))) return;
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
+    let response;
     try {
-      const response = await fetch(event.request);
-      if (response.ok) await cache.put(url.href, response.clone());
-      return response;
+      response = await fetchFile(event.request);
     } catch {
-      return (await cache.match(url.href)) ?? Response.error();
+      const cached = await cache.match(url.href);
+      if (await usableResponse(cached)) return cached;
+      try {
+        response = await fetchFile(url.href === homeUrl ? indexUrl : event.request, { cache: 'reload' });
+      } catch {
+        if (event.request.mode !== 'navigate') return Response.error();
+        return new Response('<!doctype html><html lang="sv"><meta charset="utf-8">' +
+          '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Gubbtrim</title>' +
+          '<p>Gubbtrim kunde inte öppnas.</p><a href="./oppna.html">Öppna Gubbtrim igen</a></html>', {
+          status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
     }
+    await cache.put(url.href, response.clone()).catch(() => {});
+    return response;
   })());
 });
 
