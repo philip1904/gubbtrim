@@ -21,6 +21,7 @@ let privatePhotoKey = null;
 let profilePhotoKeyLoad = null;
 let privatePhotoUrl = null;
 let privatePhotoDraft = null;
+let lastSavedPhoto = null;
 
 function showWelcomeGuide({ required = false, firstWeighin = false, schedule = group?.challenge,
   recoveryCode = null, next = null } = {}) {
@@ -58,7 +59,7 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     'Det går lika bra att låta allt vara tomt.</p>' +
     '<p>När du loggar flera gånger får varje mått, fettprocenten och muskelmassan sin egen kurva, precis som vikten. ' +
     'Bara du ser de kurvorna. På Min sida kan du spara privata bilder, jämföra två datum och spela upp din bildresa. ' +
-    'När du tar en ny bild kan du använda förra bilden som kameramall.</p>' +
+    'När du tar en ny bild kan du använda förra bilden som kameramall. Melt har också en replik när du sparar eller jämför bilder.</p>' +
     '<h3>Vill du köra dagens challenge?</h3><p>När träningspassen är aktiverade i gruppen dyker frågan upp på ' +
     '<strong>måndagar, onsdagar och fredagar</strong>. Svarar du ja får du se dagens övningar med instruktioner och videolänkar. ' +
     'Bocka av övningarna när du är klar. När hela passet är gjort får du en <strong>guldstjärna</strong>.</p>' +
@@ -92,6 +93,7 @@ function resetPersonal() {
   privatePhotoKey = null;
   profilePhotoKeyLoad = null;
   privatePhotoDraft = null;
+  lastSavedPhoto = null;
   clearPrivatePhotoPreview();
 }
 
@@ -140,6 +142,7 @@ function renderPersonal() {
   const photoButtons = personalState.photos.map(photo => '<button type="button" class="btn quiet private-photo-row" data-private-photo="' +
     esc(photo.id) + '">' + icon('photo') + '<span>' + esc(photoAngles[photo.angle]) + '<small>' +
     esc(formatDay(photo.date, true)) + '</small></span></button>').join('');
+  const savedPhoto = privatePhotoKey && personalState.photos.find(photo => photo.id === lastSavedPhoto);
   slot.innerHTML = '<section class="card"><div class="section-head"><div><h2>Mina mått</h2>' +
     '<p class="muted">Frivilligt · Bara du</p></div>' + action('measure', 'Lägg in mått', 'quiet', 'log') + '</div>' +
     '<div class="tabs measure-tabs" role="tablist" aria-label="Kroppsmått">' + paths.map(path =>
@@ -152,7 +155,8 @@ function renderPersonal() {
     (legacyLock ? action('unlock-photos', 'Flytta bilder till profilen', 'quiet', 'photo') :
       action('add-private-photo', 'Lägg in bild', 'quiet', 'photo')) + '</div>' +
     (legacyLock ? '<p class="muted">Använd ditt tidigare bildlösenord en sista gång för att öppna bilderna med din Gubbtrim-profil.</p>' :
-      photoButtons && privatePhotoKey ? photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' :
+      photoButtons && privatePhotoKey ? (savedPhoto ? meltPhotoReaction(meltPhotoLine(albumPhotos(), savedPhoto)) : '') +
+        photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' :
       photoButtons ? '<p class="muted">Bildvalvet kunde inte öppnas.</p>' + action('retry-photo-key', 'Försök igen', 'quiet') :
       '<p class="muted">Dina privata bilder följer med din Gubbtrim-profil.</p>') +
     photoTips + '</section>';
@@ -302,8 +306,10 @@ async function savePrivatePhoto(values) {
   }
   if (privatePhotoKey !== key || privatePhotoDraft !== draft || !dialog.open) return;
   await api.personal('save_photo', { ...draft.payload, id: draft.id, date: values.get('date'), angle: values.get('angle'), profile_key: true });
+  if (privatePhotoKey !== key || privatePhotoDraft !== draft) return;
+  lastSavedPhoto = draft.id;
   privatePhotoDraft = null;
-  dialog.close();
+  if (dialog.querySelector('form[data-form="save_private_photo"]')) dialog.close();
   await refreshPersonal();
   toast('Din privata bild är sparad.');
 }
@@ -324,6 +330,7 @@ async function showPrivatePhoto(id) {
   const description = photoAngles[photo.angle] + ' · ' + formatDay(photo.date, true);
   showDialog('Min bild', '<div class="form-grid"><img class="expanded-photo" src="' + esc(url) + '" alt="' +
     esc(description) + '"><p class="muted">' + esc(description) + '</p>' +
+    meltPhotoReaction(meltPhotoLine(albumPhotos(), photo)) +
     '<button type="button" class="btn quiet" data-remove-private-photo="' + esc(id) + '">Ta bort bilden</button></div>');
   privatePhotoUrl = url;
 }

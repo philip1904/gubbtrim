@@ -445,3 +445,8 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
   background: inherit;
   transform: translateY(-50%) rotate(45deg);
 }
+.melt-photo-reaction { margin: 0; grid-template-columns: minmax(0, clamp(42px, 15%, 72px)) minmax(0, 1fr); }
+.melt-photo-reaction .melt-reaction-quote { font-size: .95rem; font-weight: 500; }
+.melt-photo-reaction strong { display: block; margin-bottom: 4px; }
+.card > .melt-photo-reaction { margin-bottom: 14px; }
+[data-photo-reaction]:empty { display: none; }

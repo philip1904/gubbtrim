@@ -83,7 +83,7 @@ function showPhotoComparison() {
     '<input type="range" min="0" max="100" value="50" aria-label="Dra mellan bilderna"></div>' +
     '<div class="photo-date-pair"><label>Första bilden<select data-photo-before></select></label>' +
     '<label>Andra bilden<select data-photo-after></select></label></div>' +
-    '<p class="muted" role="status" data-photo-status></p></div>');
+    '<p class="muted" role="status" data-photo-status></p><div data-photo-reaction></div></div>');
   const activity = beginPhotoActivity();
   const root = dialog.querySelector('.photo-feature');
   const angle = root.querySelector('[data-photo-angle]');
@@ -92,6 +92,7 @@ function showPhotoComparison() {
   const comparison = root.querySelector('.photo-comparison');
   const slider = comparison.querySelector('input');
   const status = root.querySelector('[data-photo-status]');
+  const reaction = root.querySelector('[data-photo-reaction]');
   let visible;
   let revision = 0;
 
@@ -100,6 +101,7 @@ function showPhotoComparison() {
     const left = visible.find(photo => photo.id === before.value);
     const right = visible.find(photo => photo.id === after.value);
     comparison.hidden = true;
+    reaction.replaceChildren();
     if (left === right) {
       status.textContent = 'Välj två olika bilder.';
       return;
@@ -122,6 +124,7 @@ function showPhotoComparison() {
     const time = days >= 7 && days % 7 === 0 ? (days / 7) + (days === 7 ? ' vecka' : ' veckor') :
       days + (days === 1 ? ' dag' : ' dagar');
     status.textContent = days ? time + ' mellan bilderna' : 'Bilder från samma dag';
+    reaction.innerHTML = meltPhotoReaction(meltPhotoLine(photos, left, right, days ? time : ''));
   }
 
   function filter() {

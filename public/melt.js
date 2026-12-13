@@ -233,3 +233,74 @@ function meltWeightCard(own) {
     '<img src="' + esc(melt.image) + '" data-melt-day="' + esc(melt.day) + '" alt="">' +
     '<p class="melt-reaction-quote">' + esc(meltWeightLine(own)) + '</p></div></section>';
 }
+
+const meltPhotoLines = {
+  early: [
+    ({ count }) => (count === 1 ? 'Första bilden är sparad.' : 'Bilden är sparad.') +
+      ' Nästa gång får du gärna använda samma plats. Jag tänker inte åka runt och leta efter din jävla vägg.',
+    () => 'Där har vi omslaget. Försök se lika oberörd ut när dokumentärteamet kommer, din snygge jävel.',
+    () => 'Jag har bokat en fotograf. Han heter Självutlösaren och jobbar gratis, vilket passar min budget jävligt bra.',
+    () => 'Min första tagning slutade med att mobilen föll i tvättkorgen. Det blev en dokumentär om strumpor.',
+    () => 'Bilden är sparad. Jag tänkte ropa ”action”, men grannen har redan klagat på att smöret pratar.',
+    () => 'Så där ja. Den svåra biten var att börja. Den näst svåraste var att luta mobilen mot en deodorant utan att den åkte i golvet.',
+  ],
+  angles: [
+    ({ angles, angle }) => (angles.has('front') && angles.has('side') && angles.size === 2
+      ? 'Framifrån och från sidan.' : angle + ' också.') + ' Polisen brukar nöja sig där.',
+    ({ angles, angle }) => (['front', 'side', 'back'].every(value => angles.has(value))
+      ? 'Framifrån, från sidan och bakifrån.' : angle + ' också.') + ' Jag har varit på dejter där folk visat mindre intresse.',
+    ({ angle }) => angle + '. Skönt med en kamera som kan byta vinkel. Min svåger har haft samma syn på allt sedan 1998.',
+    () => 'Ytterligare en vinkel. Jag försökte göra samma sak men är smör. Mina bästa sidor är saltad och osaltad.',
+    () => 'Ny vinkel inlagd. Jag tänkte kalla det konst och ta inträde. Sen kom jag ihåg att jag är en jävla smörklick.',
+    () => 'Ännu en vinkel. FBI hade satt upp dem på en vägg med rött snöre. Här räcker det att välja datum, din snygge jävel.',
+  ],
+  progress: [
+    ({ count }) => (count === 3 ? 'Tredje bilden redan.' : count + ' bilder redan.') +
+      ' Jag har ett gymkort som sett mig färre gånger än så.',
+    ({ count }) => (count === 6 ? 'Sex bilder!' : count + ' bilder!') +
+      ' Jag hade tagit en kaffepaus vid tre och glömt vad jag höll på med. Snyggt jobbat, din jävel.',
+    ({ dates }) => 'Du har bilder från ' + dates + ' olika dagar. Min telefon har mest samma foto på var jag ställde bilen.',
+    () => 'En till i arkivet. Jag kallar det disciplin. Min telefon kallar mig och frågar om jag någonsin tänker radera en skärmdump.',
+    () => 'Du fortsätter dyka upp, din snygge jävel. Det tog mig fyra säsonger av samma serie att ens hitta knappen ”hoppa över introt”.',
+    () => 'Bildresan växer. Jag erbjöd mig att göra trailern. Tydligen får man inte kräva traktamente för att dra i ett reglage.',
+  ],
+  comparison: [
+    ({ time }) => (time ? time[0].toUpperCase() + time.slice(1) + ' mellan bilderna.' : 'Två bilder från samma dag.') +
+      ' Dra i reglaget. Det är den enda träningen jag personligen kan garantera att jag hade slutfört.',
+    ({ firstAndLast }) => (firstAndLast ? 'Första och sista bilden bredvid varandra.' : 'Två bilder valda för jämförelse.') +
+      ' Nu fattas bara en mörk röst som säger ”tidigare i Gubbtrim”.',
+    () => 'Två bilder, ett reglage. Jag hade gjort en PowerPoint av det, men jag blev portad efter att ha animerat en korv.',
+    () => 'Så här ser en före-och-efter ut. Min egen hade varit en kylskåpsdörr. Före och efter jag tog sista ölen.',
+    () => 'Tryck på sida vid sida om du vill. Det var också min taktik när jag försökte smita förbi någon i gymmets smalaste gång.',
+    ({ sameAngle }) => (sameAngle ? 'Samma vinkel på båda bilderna.' : 'Två olika vinklar.') +
+      ' Jag använde en ölburk som stativ en gång. Den fungerade tills fotografen blev törstig.',
+  ],
+};
+
+function meltPhotoLine(photos, photo, comparisonPhoto, time = '') {
+  const index = photos.findIndex(item => item.id === photo.id);
+  const earlier = photos.slice(0, index);
+  const angles = new Set(earlier.map(item => item.angle));
+  const newAngle = angles.size > 0 && !angles.has(photo.angle);
+  angles.add(photo.angle);
+  const dates = new Set([...earlier, photo].map(item => item.date)).size;
+  const lines = comparisonPhoto ? meltPhotoLines.comparison : newAngle ? meltPhotoLines.angles :
+    dates < 3 ? meltPhotoLines.early : meltPhotoLines.progress;
+  const ids = comparisonPhoto ? [photo.id, comparisonPhoto.id].sort().join('/') : photo.id;
+  let hash = 0;
+  for (const char of ids) hash = (Math.imul(31, hash) + char.charCodeAt(0)) >>> 0;
+  hash = (hash ^ (hash >>> 16)) >>> 0;
+  return lines[hash % lines.length]({
+    count: index + 1, dates, angles, angle: photoAngles[photo.angle], time,
+    sameAngle: photo.angle === comparisonPhoto?.angle,
+    firstAndLast: comparisonPhoto && [photo, comparisonPhoto].includes(photos[0]) &&
+      [photo, comparisonPhoto].includes(photos.at(-1)),
+  });
+}
+
+function meltPhotoReaction(line) {
+  const melt = meltOfDay();
+  return '<figure class="melt-reaction-body melt-photo-reaction"><img src="' + esc(melt.image) +
+    '" data-melt-day="' + esc(melt.day) + '" alt=""><figcaption class="melt-reaction-quote">' +
+    '<strong>Melt Reynolds</strong>' + esc(line) + '</figcaption></figure>';
+}
