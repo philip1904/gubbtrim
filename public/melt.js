@@ -333,6 +333,34 @@ const meltGroupLines = [
   [100, 'Skål, gubbar. Den här rundan tog vi tillsammans. Snyggt jobbat, era jävlar.'],
 ];
 
+const meltPouredGroups = new Set();
+let meltPourObserver = null;
+
+function stopMeltGroupPourObservation() {
+  meltPourObserver?.disconnect();
+  meltPourObserver = null;
+}
+
+function scheduleMeltGroupPour(glass, challengeId) {
+  if (!challengeId || meltPouredGroups.has(challengeId) || meltPourObserver) return;
+  const pour = () => {
+    meltPouredGroups.add(challengeId);
+    glass.classList.remove('melt-glass-pending');
+    glass.classList.add('melt-glass-pouring');
+  };
+  if (!('IntersectionObserver' in window)) {
+    pour();
+    return;
+  }
+  glass.classList.add('melt-glass-pending');
+  meltPourObserver = new IntersectionObserver(entries => {
+    if (!glass.isConnected || !entries.some(entry => entry.intersectionRatio >= 0.3)) return;
+    stopMeltGroupPourObservation();
+    pour();
+  }, { threshold: 0.3 });
+  meltPourObserver.observe(glass);
+}
+
 function meltGroupCard() {
   const avatar = brandAsset('melt/06-lor-ol.webp');
   const scale = ['100 %', '75 %', '50 %', '25 %', '0 %'].map(mark => '<span>' + mark + '</span>').join('');
@@ -340,10 +368,12 @@ function meltGroupCard() {
     '<div class="melt-glass-view" role="progressbar" aria-label="Andel av gruppmålet uppnådd" aria-valuemin="0" aria-valuemax="100">' +
     '<div class="melt-glass-measure" aria-hidden="true"><div class="melt-glass-vessel">' +
     '<div class="melt-glass-inner"><div class="melt-glass-beer"><span class="melt-glass-foam"></span>' +
-    '<i></i><i></i><i></i><i></i><i></i><i></i></div></div><i class="melt-glass-rim"></i></div>' +
+    '<i></i><i></i><i></i><i></i><i></i><i></i></div></div><i class="melt-glass-rim"></i>' +
+    '<span class="melt-glass-stream"></span><span class="melt-glass-spill"></span><span class="melt-glass-spill"></span></div>' +
     '<div class="melt-glass-scale">' + scale + '</div></div></div>' +
     '<div class="melt-group-content"><h2 id="melt-group-title">Melts ölglas</h2>' +
-    '<p class="melt-group-percent" data-melt-group-percent></p><p data-melt-group-total class="muted"></p></div>' +
+    '<p class="melt-group-percent" data-melt-group-percent></p><p data-melt-group-total class="muted"></p>' +
+    '<p class="melt-group-bonus" data-melt-group-bonus hidden></p></div>' +
     '<figure class="melt-reaction-body melt-photo-reaction"><img src="' + esc(avatar) + '" alt="">' +
     '<figcaption class="melt-reaction-quote" data-melt-group-line></figcaption></figure></section>';
 }
@@ -354,28 +384,42 @@ function updateMeltGroupCard(snapshot) {
   const glass = card.querySelector('.melt-glass-view');
   const percentLabel = card.querySelector('[data-melt-group-percent]');
   const totalLabel = card.querySelector('[data-melt-group-total]');
+  const bonusLabel = card.querySelector('[data-melt-group-bonus]');
   const quote = card.querySelector('[data-melt-group-line]');
   const goal = snapshot?.goal;
   if (!Number.isFinite(goal) || goal <= 0 || !Number.isFinite(snapshot.lost)) {
+    stopMeltGroupPourObservation();
+    glass.classList.remove('melt-glass-pending');
     glass.style.setProperty('--beer-level', '0%');
     glass.dataset.complete = 'false';
+    glass.dataset.overflow = 'false';
     glass.removeAttribute('aria-valuenow');
     glass.setAttribute('aria-valuetext', 'Inväntar gruppens första avstämning');
     percentLabel.textContent = '';
     totalLabel.textContent = 'Glaset fylls efter första avstämningen.';
+    bonusLabel.hidden = true;
     quote.textContent = meltGroupLines[0][1];
     return;
   }
 
   const lost = Math.max(0, snapshot.lost);
+  const bonus = Math.max(0, lost - goal);
   const level = Math.min(100, 100 * lost / goal);
   const percent = Math.floor(level);
   const line = meltGroupLines.findLast(([threshold]) => threshold <= percent)[1];
   glass.style.setProperty('--beer-level', level + '%');
   glass.dataset.complete = String(percent === 100);
+  glass.dataset.overflow = String(bonus > 0);
   glass.setAttribute('aria-valuenow', String(percent));
   glass.setAttribute('aria-valuetext', number(percent) + ' procent av gruppmålet');
   percentLabel.textContent = number(percent) + ' % av målet';
   totalLabel.textContent = number(lost) + ' av ' + number(goal) + ' kg ner tillsammans';
+  bonusLabel.hidden = !bonus;
+  bonusLabel.textContent = bonus ? number(bonus) + ' kg mer än målet' : '';
   quote.textContent = line;
+  if (level > 0) scheduleMeltGroupPour(glass, group?.challenge.id);
+  else {
+    stopMeltGroupPourObservation();
+    glass.classList.remove('melt-glass-pending');
+  }
 }

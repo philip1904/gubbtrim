@@ -139,6 +139,7 @@ function renderWelcome() {
 }
 
 function render() {
+  stopMeltGroupPourObservation();
   if (!group || !home.profile) {
     renderWelcome();
     return;
@@ -1187,6 +1188,7 @@ async function bootstrap(wanted, recoveryCode = null) {
   if (home.profile?.id !== previous) {
     resetPersonal();
     resetTraining();
+    meltPouredGroups.clear();
   }
   const launch = new URL(location.href);
   const inviteParam = launch.searchParams.get('join');

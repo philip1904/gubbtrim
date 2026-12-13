@@ -462,6 +462,7 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .melt-group-percent { color: var(--yellow); font-size: clamp(1.34rem, 3.6vw, 2.45rem); font-weight: 850; line-height: 1.1; }
 .melt-group-percent:empty { display: none; }
 .melt-group-content .muted { margin: 4px 0 10px; }
+.melt-group-bonus { color: var(--mint); font-weight: 760; }
 .melt-group-card > .melt-photo-reaction { grid-column: 1 / -1; margin: 0; }
 .melt-glass-view {
   min-height: clamp(148px, 26vw, 218px);
@@ -502,8 +503,47 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
   box-shadow: inset 0 -12px 24px #d077167a;
   transition: height .48s cubic-bezier(.22,.77,.3,1);
 }
-.melt-glass-view[aria-valuenow] .melt-glass-beer { animation: melt-glass-fill .75s cubic-bezier(.22,.77,.3,1); }
+.melt-glass-pending .melt-glass-beer { height: 0; transition: none; }
+.melt-glass-pouring .melt-glass-beer { animation: melt-glass-fill .9s cubic-bezier(.22,.77,.3,1); }
 @keyframes melt-glass-fill { from { height: 0; } }
+.melt-glass-stream {
+  position: absolute;
+  z-index: 3;
+  top: -13px;
+  left: 50%;
+  width: 5px;
+  margin-left: -2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fff8cc, #ffa727 65%, #dd8a19);
+  opacity: 0;
+  pointer-events: none;
+}
+.melt-glass-pouring .melt-glass-stream { animation: melt-glass-pour .9s both; }
+@keyframes melt-glass-pour {
+  0% { opacity: 0; bottom: 1%; }
+  13% { opacity: .92; }
+  83% { opacity: .8; }
+  100% { opacity: 0; bottom: var(--beer-level, 0%); }
+}
+.melt-glass-spill {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  width: 5px;
+  height: 25px;
+  border-radius: 0 0 80% 75%;
+  background: linear-gradient(#fff4c4 0%, #ffc745 25%, #ee9b19 75%, #c56e0e);
+  opacity: 0;
+  pointer-events: none;
+}
+.melt-glass-spill:last-child { left: auto; right: 0; height: 19px; }
+.melt-glass-view[data-overflow="true"]:not(.melt-glass-pending) .melt-glass-spill { animation: melt-glass-overflow .75s ease-out both; }
+.melt-glass-view[data-overflow="true"].melt-glass-pouring .melt-glass-spill { animation-delay: .85s; }
+@keyframes melt-glass-overflow {
+  from { opacity: 0; transform: scaleY(0); transform-origin: top; }
+  to { opacity: .87; transform: scaleY(1); transform-origin: top; }
+}
 .melt-glass-foam {
   position: absolute;
   z-index: 1;
@@ -546,4 +586,7 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
   font-variant-numeric: tabular-nums;
 }
 .melt-glass-scale span::before { content: ""; display: inline-block; vertical-align: middle; width: 3px; margin-right: 2px; border-top: 1px solid #83a2a3; }
-@media (prefers-reduced-motion: reduce) { .melt-glass-beer i { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .melt-glass-beer i, .melt-glass-stream { display: none; }
+  .melt-glass-view[data-overflow="true"].melt-glass-pouring .melt-glass-spill { animation-delay: 0s; }
+}
