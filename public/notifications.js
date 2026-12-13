@@ -10,6 +10,21 @@ function pushKeyBytes(key) {
     character => character.charCodeAt(0));
 }
 
+async function pushStep(action, milliseconds, timeoutMessage) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([action(controller.signal), new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new DOMException(timeoutMessage, 'TimeoutError'));
+        controller.abort();
+      }, milliseconds);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function setupChatNotifications(panel, challenge) {
   const toggle = panel.querySelector('[data-chat-notifications]');
   if (!toggle) return;
@@ -28,14 +43,18 @@ async function setupChatNotifications(panel, challenge) {
     return;
   }
   try {
-    const registration = await navigator.serviceWorker.getRegistration();
+    const loadingTimeout = 'Telefonen svarade inte. Stäng inställningarna och öppna dem igen.';
+    const registration = await pushStep(() => navigator.serviceWorker.getRegistration(), 10000, loadingTimeout);
     if (!panel.isConnected) return;
     if (!registration?.active) {
       status.textContent = 'Öppna Gubbtrim igen när appen har laddat klart.';
       return;
     }
-    let subscription = await registration.pushManager.getSubscription();
-    const settings = await api.chatPush('status', { challenge_id: challenge.id, endpoint: subscription?.endpoint });
+    const manager = registration.pushManager;
+    let subscription = await pushStep(() => manager.getSubscription(), 10000, loadingTimeout);
+    const settings = await pushStep(signal => api.chatPush('status', {
+      challenge_id: challenge.id, endpoint: subscription?.endpoint,
+    }, signal), 10000, loadingTimeout);
     if (!panel.isConnected) return;
     if (!settings.public_key) {
       status.textContent = 'Chattnotiser är inte tillgängliga ännu.';
@@ -48,34 +67,55 @@ async function setupChatNotifications(panel, challenge) {
       toggle.checked = enabled;
       const blocked = Notification.permission === 'denied';
       toggle.disabled = blocked && !enabled;
-      status.textContent = enabled ? 'På för ' + challenge.title + ' på den här enheten.' :
-        blocked ? 'Tillåt notiser i telefonens eller webbläsarens inställningar för att slå på dem.' :
+      status.textContent = blocked ? (enabled ? 'På i Gubbtrim. Enheten blockerar notiser. Tillåt dem i systemets eller webbläsarens inställningar.' :
+        'Tillåt notiser i telefonens eller webbläsarens inställningar för att slå på dem.') :
+        enabled ? 'På för ' + challenge.title + ' på den här enheten.' :
         'Av för ' + challenge.title + ' på den här enheten.';
     }
 
-    toggle.addEventListener('change', async () => {
+    toggle.addEventListener('click', async () => {
       const enable = toggle.checked;
       toggle.disabled = true;
-      status.textContent = 'Sparar inställningen …';
+      const saveTimeout = 'Gubbtrim svarade inte i tid. Öppna inställningarna igen för att se om valet sparades.';
+      let problem = 'Inställningen kunde inte sparas. Försök igen.';
       try {
         if (enable) {
-          subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
+          if (!subscription) {
+            problem = 'Telefonen kunde inte registrera chattnotiser. Försök igen.';
+            status.textContent = Notification.permission === 'default' ? 'Väntar på ditt godkännande …' :
+              'Registrerar notiser på telefonen …';
+            // WebKit requires this call directly in the tap that enables notifications.
+            subscription = await pushStep(() => manager.subscribe({
+              userVisibleOnly: true, applicationServerKey: serverKey,
+            }), 20000, 'Telefonen svarade inte på notisregistreringen. Försök igen från Gubbtrim på hemskärmen.');
+          }
           const { endpoint, keys } = subscription.toJSON();
+          if (!endpoint || !keys?.p256dh || !keys?.auth) {
+            subscription = null;
+            problem = 'Telefonen skickade en ofullständig notisregistrering. Försök igen.';
+            throw new Error(problem);
+          }
           const base64url = value => value.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-          await api.chatPush('enable', { challenge_id: challenge.id, endpoint,
-            keys: { p256dh: base64url(keys.p256dh), auth: base64url(keys.auth) } });
+          problem = 'Inställningen kunde inte sparas. Försök igen.';
+          status.textContent = 'Sparar inställningen …';
+          await pushStep(signal => api.chatPush('enable', { challenge_id: challenge.id, endpoint,
+            keys: { p256dh: base64url(keys.p256dh), auth: base64url(keys.auth) } }, signal), 10000, saveTimeout);
         } else {
-          await api.chatPush('disable', { challenge_id: challenge.id });
+          status.textContent = 'Sparar inställningen …';
+          await pushStep(signal => api.chatPush('disable', { challenge_id: challenge.id }, signal), 10000, saveTimeout);
         }
         enabled = enable;
         display();
-      } catch {
+      } catch (error) {
         display();
-        if (Notification.permission !== 'denied') status.textContent = 'Inställningen kunde inte sparas. Försök igen.';
+        if (Notification.permission !== 'denied') {
+          status.textContent = error.name === 'TimeoutError' ? error.message : problem;
+        }
       }
     });
     display();
-  } catch {
-    status.textContent = 'Kunde inte hämta chattnotiser. Öppna inställningarna igen för att försöka på nytt.';
+  } catch (error) {
+    status.textContent = error.name === 'TimeoutError' ? error.message :
+      'Kunde inte hämta chattnotiser. Öppna inställningarna igen för att försöka på nytt.';
   }
 }

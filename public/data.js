@@ -242,11 +242,11 @@ class SupabaseGubbtrim {
     });
   }
 
-  async chatPush(action, payload = {}) {
+  async chatPush(action, payload = {}, signal) {
     const session = await this.ensureSession();
     if (!session) throw new Error('Logga in igen.');
     return this.request('/rest/v1/rpc/gubbtrim_chat_push', {
-      method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload },
+      method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload }, signal,
     });
   }
 

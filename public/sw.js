@@ -1,4 +1,4 @@
-const cacheName = 'gubbtrim-shell-v13';
+const cacheName = 'gubbtrim-shell-v14';
 const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './melt.js', './app.js',
   './notifications.js',
   './manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png',
@@ -42,6 +42,7 @@ self.addEventListener('push', event => {
     body: payload.test === true ? 'Testnotis. Chattnotiser är på.' : 'Nytt meddelande i chatten',
     icon: new URL('./assets/icon-192.png', self.registration.scope).href,
     tag: (payload.test === true ? 'gubbtrim-test-' : 'gubbtrim-chat-') + payload.challenge_id,
+    renotify: true,
     data: { challengeId: payload.challenge_id },
   }));
 });
