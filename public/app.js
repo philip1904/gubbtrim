@@ -967,9 +967,11 @@ function showMenu() {
     (options ? '<div><small>Dina utmaningar</small><div class="form-actions">' + options + '</div></div>' : '') +
     '<div class="form-actions">' + action('create', 'Skapa utmaning', '', 'log') + action('join', 'Gå med', 'quiet', 'group') +
     (owner && !groupOver() ? action('end-date', 'Ändra slutdatum', 'quiet', 'calendar') : '') + '</div>' +
+    (group ? chatNotificationSettings(group.challenge) : '') +
     '<div class="form-actions">' + action('install', 'Installera appen', 'quiet', 'download') +
     action('guide', 'Så funkar ' + (group?.challenge.title ?? 'Gubbtrim'), 'quiet') + (home.profile ? action('recovery', 'Ny återställningskod', 'quiet') + action('signout', 'Logga ut', 'quiet') : '') +
     '</div></div>');
+  if (group) void setupChatNotifications(dialog.querySelector('.notification-setting'), group.challenge);
 }
 
 async function copyText(value) {
@@ -1184,12 +1186,21 @@ async function bootstrap(wanted, recoveryCode = null) {
     resetPersonal();
     resetTraining();
   }
-  const inviteParam = new URL(location.href).searchParams.get('join');
+  const launch = new URL(location.href);
+  const inviteParam = launch.searchParams.get('join');
   const invite = inviteGroupId(inviteParam);
+  const chatId = inviteGroupId(launch.searchParams.get('chat'));
   const choices = home.challenges.map(item => item.id);
   const stored = savedJson(groupIdKey, null);
-  const chosen = [wanted, invite, stored, choices[0]].find(candidate => choices.includes(candidate));
-  if (chosen) await loadGroup(chosen, true);
+  const chosen = [wanted, invite, chatId, stored, choices[0]].find(candidate => choices.includes(candidate));
+  if (chosen) {
+    await loadGroup(chosen, true);
+    if (!wanted && !invite && chatId === chosen) {
+      launch.searchParams.delete('chat');
+      history.replaceState(null, '', launch.href);
+      navigate('chat');
+    }
+  }
   else {
     group = null;
     workoutState = null;
@@ -1383,7 +1394,8 @@ const actions = {
   measure: showMeasure,
   'reload-personal': refreshPersonal,
   'unlock-photos': showPhotoUnlock,
-  'add-private-photo': showPrivatePhotoForm,
+  'add-private-photo': openProfilePhotoForm,
+  'retry-photo-key': async () => { await openProfilePhotoKey(); renderPersonal(); },
   'take-private-photo': openPrivateCamera,
   'compare-private-photos': showPhotoComparison,
   'play-private-photos': showPhotoPlayback,

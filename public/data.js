@@ -139,13 +139,13 @@ class SupabaseGubbtrim {
     this.demo = false;
   }
 
-  async request(path, { method = 'GET', body, token, blob = false, type = 'application/json' } = {}) {
+  async request(path, { method = 'GET', body, token, blob = false, type = 'application/json', signal } = {}) {
     const headers = { apikey: this.key };
     if (token) headers.Authorization = 'Bearer ' + token;
     if (body !== undefined) headers['Content-Type'] = type;
     const response = await fetch(this.base + path, {
       method, headers, body: body === undefined ? undefined : type === 'application/json' ? JSON.stringify(body) : body,
-      cache: 'no-store',
+      cache: 'no-store', signal,
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -242,6 +242,14 @@ class SupabaseGubbtrim {
     });
   }
 
+  async chatPush(action, payload = {}) {
+    const session = await this.ensureSession();
+    if (!session) throw new Error('Logga in igen.');
+    return this.request('/rest/v1/rpc/gubbtrim_chat_push', {
+      method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload },
+    });
+  }
+
   async photo(path) {
     if (this.photoUrls.has(path)) return this.photoUrls.get(path);
     const session = await this.ensureSession();
@@ -278,6 +286,20 @@ class SupabaseGubbtrim {
     this.remember(null);
     for (const url of this.photoUrls.values()) url.then(value => URL.revokeObjectURL(value)).catch(() => {});
     this.photoUrls.clear();
+    if (token && 'serviceWorker' in navigator) {
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 2500);
+      const unsubscribe = navigator.serviceWorker.getRegistration()
+        .then(registration => registration?.pushManager?.getSubscription())
+        .then(subscription => subscription?.unsubscribe());
+      await Promise.race([
+        Promise.allSettled([unsubscribe, this.request('/rest/v1/rpc/gubbtrim_chat_push', {
+          method: 'POST', token, signal: request.signal, body: { p_action: 'disable_device', p_payload: {} },
+        })]),
+        new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true })),
+      ]);
+      clearTimeout(timeout);
+    }
     if (token) await this.request('/auth/v1/logout?scope=local', { method: 'POST', token }).catch(() => {});
   }
 }
@@ -591,7 +613,8 @@ class DemoGubbtrim {
     profile.measurements ??= [];
     profile.privatePhotos ??= [];
     if (action === 'read') return {
-      measurements: profile.measurements, photo_key: profile.photoKey ?? null,
+      measurements: profile.measurements, photo_key: profile.photoProfileKey ? null : profile.photoKey ?? null,
+      photo_access: profile.photoProfileKey ? 'profile' : profile.privatePhotos.length ? 'legacy' : 'none',
       photos: profile.privatePhotos.map(({ id, date, angle }) => ({ id, date, angle }))
         .sort((a, b) => b.date.localeCompare(a.date)),
     };
@@ -606,6 +629,15 @@ class DemoGubbtrim {
       for (const name of ['chest', 'waist', 'hip']) if (payload[name] !== null) row[name] = payload[name];
     }
     if (action === 'set_photo_key') profile.photoKey = payload;
+    if (action === 'photo_profile_key' || action === 'migrate_photo_key') {
+      if (!profile.photoProfileKey) {
+        if (profile.privatePhotos.length && action !== 'migrate_photo_key') return { mode: 'legacy' };
+        profile.photoProfileKey = profile.privatePhotos.length ? payload.key :
+          btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+        writeJson(demoDatabaseKey, store);
+      }
+      return { mode: 'profile', key: profile.photoProfileKey };
+    }
     if (action === 'save_photo') profile.privatePhotos.push(payload);
     if (action === 'get_photo') return profile.privatePhotos.find(photo => photo.id === payload.id);
     if (action === 'delete_photo') profile.privatePhotos = profile.privatePhotos.filter(photo => photo.id !== payload.id);

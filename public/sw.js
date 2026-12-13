@@ -1,5 +1,6 @@
-const cacheName = 'gubbtrim-shell-v11';
+const cacheName = 'gubbtrim-shell-v12';
 const shell = ['./', './index.html', './styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './melt.js', './app.js',
+  './notifications.js',
   './manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png',
   './assets/icon-192.png', './assets/icon-512.png'];
 const shellUrls = new Set(shell.map(path => new URL(path, self.registration.scope).href));
@@ -28,5 +29,33 @@ self.addEventListener('fetch', event => {
     } catch {
       return (await cache.match(url.href)) ?? Response.error();
     }
+  })());
+});
+
+const challengeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+self.addEventListener('push', event => {
+  let payload;
+  try { payload = event.data?.json(); } catch { return; }
+  if (!challengeIdPattern.test(payload?.challenge_id ?? '')) return;
+  event.waitUntil(self.registration.showNotification('Gubbtrim', {
+    body: payload.test === true ? 'Testnotis. Chattnotiser är på.' : 'Nytt meddelande i chatten',
+    icon: new URL('./assets/icon-192.png', self.registration.scope).href,
+    tag: (payload.test === true ? 'gubbtrim-test-' : 'gubbtrim-chat-') + payload.challenge_id,
+    data: { challengeId: payload.challenge_id },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const challengeId = event.notification.data?.challengeId;
+  if (!challengeIdPattern.test(challengeId ?? '')) return;
+  const url = new URL('./', self.registration.scope);
+  url.searchParams.set('chat', challengeId);
+  event.waitUntil((async () => {
+    const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const chat = tabs.find(tab => tab.url === url.href);
+    if (chat) await chat.focus();
+    else await self.clients.openWindow(url.href);
   })());
 });

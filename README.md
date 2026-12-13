@@ -16,6 +16,12 @@ Om du har källkoden kan du bygga en separat lokal demo med `node scripts/make-d
 4. Välj **GitHub Actions** som publiceringskälla under **Settings → Pages**. Kör sedan **Publicera Gubbtrim** från **Actions**. Publiceringsjobbet visar applänken när det är klart.
 5. Prova länken i två separata webbläsarprofiler. Skapa en grupp i den första, gå med via inbjudan i den andra, logga en invägning, öppna chatten och kontrollera att ett foto går att öppna från båda profilerna.
 
+### Chattnotiser
+
+Publicera `supabase/functions/gubbtrim-chat-push` som Supabase Edge Function och kör `supabase/chat_push.sql` efter grundinstallationen. Funktionen autentiserar anrop med engångsbiljetter från databasen. Lägg dess HTTPS-adress i Vault med namnet `gubbtrim_chat_push_url` och kör `select gubbtrim.kick_chat_push();` för att starta den första körningen.
+
+Deltagare slår på chattnotiser under **Utmaningar och inställningar** för den öppna gruppen och den aktuella enheten.
+
 ## Så räknas grafen
 
 - Startvikt och målvikt låses vid anmälan. Invägningar kan fyllas i och rättas fram till slutdagen, med en post per mätdag. Datum och dagliga fistbumps följer svensk tid.

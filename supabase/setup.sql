@@ -834,9 +834,14 @@ create table gubbtrim.body_measurements (
 
 create table gubbtrim.photo_keys (
   profile_id uuid primary key references gubbtrim.profiles(id) on delete cascade,
-  salt bytea not null check (octet_length(salt) = 16),
-  iv bytea not null check (octet_length(iv) = 12),
-  wrapped_key bytea not null check (octet_length(wrapped_key) = 48)
+  salt bytea check (octet_length(salt) = 16),
+  iv bytea check (octet_length(iv) = 12),
+  wrapped_key bytea check (octet_length(wrapped_key) = 48),
+  profile_secret_id uuid,
+  constraint photo_key_access_check check (
+    num_nonnulls(salt, iv, wrapped_key) = 3 or
+    (num_nonnulls(salt, iv, wrapped_key) = 0 and profile_secret_id is not null)
+  )
 );
 
 create table gubbtrim.private_photos (
@@ -863,6 +868,9 @@ declare
   waist_value numeric;
   hip_value numeric;
   photo_id uuid;
+  saved_photo_key gubbtrim.photo_keys%rowtype;
+  raw_photo_key text;
+  has_legacy_photos boolean;
   result jsonb;
 begin
   if auth.uid() is null or me is null then
@@ -878,7 +886,12 @@ begin
         order by m.measured_on)
         from gubbtrim.body_measurements m where m.profile_id = me), '[]'::jsonb),
       'photo_key', (select jsonb_build_object('salt', encode(k.salt, 'base64'), 'iv', encode(k.iv, 'base64'),
-        'wrapped', encode(k.wrapped_key, 'base64')) from gubbtrim.photo_keys k where k.profile_id = me),
+        'wrapped', encode(k.wrapped_key, 'base64')) from gubbtrim.photo_keys k
+        where k.profile_id = me and k.profile_secret_id is null),
+      'photo_access', case
+        when exists(select 1 from gubbtrim.photo_keys k where k.profile_id = me and k.profile_secret_id is not null) then 'profile'
+        when exists(select 1 from gubbtrim.private_photos f where f.profile_id = me) then 'legacy'
+        else 'none' end,
       'photos', coalesce((select jsonb_agg(
         jsonb_build_object('id', f.id, 'date', f.taken_on, 'angle', f.angle)
         order by f.taken_on desc, f.created_at desc, f.id)
@@ -900,6 +913,7 @@ begin
       waist = coalesce(excluded.waist, current_measurement.waist),
       hip = coalesce(excluded.hip, current_measurement.hip);
   when 'set_photo_key' then
+    perform pg_advisory_xact_lock(hashtextextended(me::text, 94));
     if length(p_payload->>'salt') is distinct from 24
       or length(p_payload->>'iv') is distinct from 16
       or length(p_payload->>'wrapped') is distinct from 64 then
@@ -912,13 +926,43 @@ begin
     if not found then
       raise exception 'Det finns redan ett bildlösenord för din profil. Öppna Mina bilder igen för att låsa upp.';
     end if;
+  when 'photo_profile_key', 'migrate_photo_key' then
+    perform pg_advisory_xact_lock(hashtextextended(me::text, 94));
+    select * into saved_photo_key from gubbtrim.photo_keys k where k.profile_id = me;
+    if saved_photo_key.profile_secret_id is null then
+      select exists(select 1 from gubbtrim.private_photos f where f.profile_id = me) into has_legacy_photos;
+      if has_legacy_photos then
+        if p_action <> 'migrate_photo_key' then
+          return jsonb_build_object('mode', 'legacy');
+        end if;
+        raw_photo_key := p_payload->>'key';
+        if not coalesce(raw_photo_key ~ '^[A-Za-z0-9+/]{43}=$', false) then
+          raise exception 'Bilderna kunde inte kopplas till profilen.';
+        end if;
+      else
+        raw_photo_key := encode(extensions.gen_random_bytes(32), 'base64');
+      end if;
+      insert into gubbtrim.photo_keys (profile_id, profile_secret_id)
+        values (me, vault.create_secret(raw_photo_key))
+        on conflict (profile_id) do update set profile_secret_id = excluded.profile_secret_id;
+    else
+      select v.decrypted_secret into raw_photo_key from vault.decrypted_secrets v
+        where v.id = saved_photo_key.profile_secret_id;
+    end if;
+    if raw_photo_key is null then raise exception 'Bildvalvet kunde inte öppnas.'; end if;
+    return jsonb_build_object('mode', 'profile', 'key', raw_photo_key);
   when 'save_photo' then
+    perform pg_advisory_xact_lock(hashtextextended(me::text, 94));
+    select * into saved_photo_key from gubbtrim.photo_keys k where k.profile_id = me;
+    if (saved_photo_key.profile_secret_id is not null) is distinct from coalesce(p_payload->>'profile_key' = 'true', false) then
+      raise exception 'Uppdatera Gubbtrim och öppna Mina bilder igen för att spara bilden.';
+    end if;
     day := (p_payload->>'date')::date;
     photo_id := (p_payload->>'id')::uuid;
     if day is null or day > gubbtrim.today() or not isfinite(day) or photo_id is null or
       length(p_payload->>'iv') is distinct from 16 or
       not coalesce(length(p_payload->>'ciphertext') between 24 and 1398124, false) or
-      not exists(select 1 from gubbtrim.photo_keys k where k.profile_id = me) then
+      saved_photo_key.profile_id is null then
       raise exception 'Bilden kunde inte sparas. Kontrollera datumet och försök igen.';
     end if;
     insert into gubbtrim.private_photos (profile_id, id, taken_on, angle, iv, ciphertext)
@@ -934,6 +978,7 @@ begin
     end if;
     return result;
   when 'delete_photo' then
+    perform pg_advisory_xact_lock(hashtextextended(me::text, 94));
     delete from gubbtrim.private_photos f where f.profile_id = me and f.id = (p_payload->>'id')::uuid;
   else
     raise exception 'Okänd åtgärd.';

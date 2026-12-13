@@ -18,6 +18,7 @@ let personalLoad = null;
 let personalError = false;
 let bodyMetric = 'chest';
 let privatePhotoKey = null;
+let profilePhotoKeyLoad = null;
 let privatePhotoUrl = null;
 let privatePhotoDraft = null;
 
@@ -89,6 +90,7 @@ function resetPersonal() {
   personalError = false;
   bodyMetric = 'chest';
   privatePhotoKey = null;
+  profilePhotoKeyLoad = null;
   privatePhotoDraft = null;
   clearPrivatePhotoPreview();
 }
@@ -103,6 +105,7 @@ async function refreshPersonal() {
     if (home.profile?.id === profile && personalLoad === pending) {
       personalState = result;
       personalError = false;
+      if (photoAccess() === 'profile') await openProfilePhotoKey().catch(() => {});
     }
   } catch {
     if (home.profile?.id === profile && personalLoad === pending) personalError = true;
@@ -130,6 +133,7 @@ function renderPersonal() {
   });
   const selected = paths.find(path => path.key === bodyMetric);
   const latest = selected.points.at(-1);
+  const legacyLock = photoAccess() === 'legacy';
   const photoTools = personalState.photos.length > 1 ? '<div class="form-actions private-photo-tools">' +
     action('compare-private-photos', 'Jämför bilder', 'quiet', 'photo') +
     action('play-private-photos', 'Bildresan', 'quiet', 'play') + '</div>' : '';
@@ -145,12 +149,12 @@ function renderPersonal() {
       esc(formatDay(latest.date, true)) + '</span></p>' : '') +
     '<div class="graph-wrap" id="measure-chart"></div><p class="chart-note" id="measure-detail"></p>' + measureTips + '</section>' +
     '<section class="card"><div class="section-head"><div><h2>Mina bilder</h2><p class="muted">Frivilligt · Bara du</p></div>' +
-    (privatePhotoKey ? action('add-private-photo', 'Lägg in bild', 'quiet', 'photo') :
-      action('unlock-photos', personalState.photo_key ? 'Lås upp bilder' : 'Aktivera bilder', 'quiet', 'photo')) + '</div>' +
-    (privatePhotoKey ? photoButtons ? photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' :
-      '<p class="muted">Dina bilder visas här när du har sparat en.</p>' :
-      '<p class="muted">' + (personalState.photo_key ? 'Lås upp med ditt bildlösenord för att visa och lägga in bilder.' :
-        'Välj ett separat bildlösenord första gången. Bilderna krypteras på din enhet innan de sparas.') + '</p>') +
+    (legacyLock ? action('unlock-photos', 'Flytta bilder till profilen', 'quiet', 'photo') :
+      action('add-private-photo', 'Lägg in bild', 'quiet', 'photo')) + '</div>' +
+    (legacyLock ? '<p class="muted">Använd ditt tidigare bildlösenord en sista gång för att öppna bilderna med din Gubbtrim-profil.</p>' :
+      photoButtons && privatePhotoKey ? photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' :
+      photoButtons ? '<p class="muted">Bildvalvet kunde inte öppnas.</p>' + action('retry-photo-key', 'Försök igen', 'quiet') :
+      '<p class="muted">Dina privata bilder följer med din Gubbtrim-profil.</p>') +
     photoTips + '</section>';
   const labelPoint = point => number(point.value, 1) + ' cm';
   graph(document.querySelector('#measure-chart'), {
@@ -190,15 +194,53 @@ function photoCipher(iv, context) {
   return { name: 'AES-GCM', iv, additionalData: encodeText('Gubbtrim bilder v1/' + context) };
 }
 
+function photoAccess() {
+  return personalState?.photo_access ?? (personalState?.photo_key && personalState.photos.length ? 'legacy' : 'none');
+}
+
+async function applyProfilePhotoKey(result, owner) {
+  const bytes = fromBase64(result.key);
+  try {
+    const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    if (home.profile?.id !== owner || !personalState) return null;
+    privatePhotoKey = key;
+    personalState.photo_access = 'profile';
+    personalState.photo_key = null;
+    return key;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+async function openProfilePhotoKey() {
+  if (privatePhotoKey) return privatePhotoKey;
+  if (profilePhotoKeyLoad) return profilePhotoKeyLoad;
+  if (!crypto.subtle) throw new Error('Öppna Gubbtrim via den säkra applänken för att använda bilder.');
+  const owner = home.profile?.id;
+  const pending = api.personal('photo_profile_key').then(result => {
+    if (result.mode !== 'profile') throw new Error('Använd ditt tidigare bildlösenord för att flytta bilderna.');
+    return applyProfilePhotoKey(result, owner);
+  });
+  profilePhotoKeyLoad = pending;
+  try {
+    return await pending;
+  } finally {
+    if (profilePhotoKeyLoad === pending) profilePhotoKeyLoad = null;
+  }
+}
+
+async function openProfilePhotoForm() {
+  if (await openProfilePhotoKey() && view === 'profile' && !dialog.open) {
+    renderPersonal();
+    showPrivatePhotoForm();
+  }
+}
+
 function showPhotoUnlock() {
-  const setup = !personalState.photo_key;
-  showDialog(setup ? 'Välj bildlösenord' : 'Lås upp dina bilder', formMarkup('photo_unlock',
-    (setup ? '<p>Välj ett lösenord med minst 12 tecken. Använd samma lösenord om du byter enhet. ' +
-      'Spara det på ett säkert ställe. Om du tappar det går bilderna inte att låsa upp med din återställningskod.</p>' : '') +
-    '<label>Bildlösenord<input name="passphrase" type="password" maxlength="256" ' +
-    (setup ? 'minlength="12" autocomplete="new-password"' : 'autocomplete="current-password"') + ' required></label>' +
-    (setup ? '<label>Upprepa bildlösenordet<input name="confirmation" type="password" maxlength="256" autocomplete="new-password" required></label>' : ''),
-    setup ? 'Aktivera bilder' : 'Lås upp'));
+  showDialog('Flytta bilder till profilen', formMarkup('photo_unlock',
+    '<p>Skriv ditt tidigare bildlösenord en sista gång. Efter flytten öppnas bilderna med din Gubbtrim-profil.</p>' +
+    '<label>Tidigare bildlösenord<input name="passphrase" type="password" maxlength="256" autocomplete="current-password" required></label>',
+    'Flytta bilderna'));
 }
 
 async function unlockPhotos(values) {
@@ -206,33 +248,24 @@ async function unlockPhotos(values) {
   const passphrase = String(values.get('passphrase'));
   const box = personalState.photo_key;
   const profile = home.profile.id;
+  if (!box) throw new Error('Öppna Mina bilder igen.');
+  const key = await photoWrappingKey(passphrase, fromBase64(box.salt));
   let bytes;
-  if (box) {
-    const key = await photoWrappingKey(passphrase, fromBase64(box.salt));
-    try {
-      bytes = new Uint8Array(await crypto.subtle.decrypt(photoCipher(fromBase64(box.iv), profile), key, fromBase64(box.wrapped)));
-    } catch { throw new Error('Bildlösenordet stämmer inte.'); }
-  } else {
-    if (passphrase.trim().length < 12 || passphrase !== values.get('confirmation'))
-      throw new Error('Använd minst 12 tecken och skriv samma lösenord i båda fälten.');
-    const salt = randomBytes(16), iv = randomBytes(12);
-    bytes = randomBytes(32);
-    const key = await photoWrappingKey(passphrase, salt);
-    const wrapped = new Uint8Array(await crypto.subtle.encrypt(photoCipher(iv, profile), key, bytes));
-    const envelope = { salt: toBase64(salt), iv: toBase64(iv), wrapped: toBase64(wrapped) };
-    try {
-      await api.personal('set_photo_key', envelope);
-    } catch (error) {
-      await refreshPersonal();
-      throw error;
-    }
-    personalState.photo_key = envelope;
+  try {
+    bytes = new Uint8Array(await crypto.subtle.decrypt(photoCipher(fromBase64(box.iv), profile), key, fromBase64(box.wrapped)));
+  } catch {
+    throw new Error('Bildlösenordet stämmer inte.');
   }
-  privatePhotoKey = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
-  bytes.fill(0);
-  dialog.close();
-  renderPersonal();
-  if (!box) showPrivatePhotoForm();
+  try {
+    const result = await api.personal('migrate_photo_key', { key: toBase64(bytes) });
+    if (await applyProfilePhotoKey(result, profile)) {
+      dialog.close();
+      renderPersonal();
+      toast('Dina bilder är kopplade till din profil.');
+    }
+  } finally {
+    bytes.fill(0);
+  }
 }
 
 function showPrivatePhotoForm() {
@@ -268,7 +301,7 @@ async function savePrivatePhoto(values) {
     draft.payload = { iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(buffer)) };
   }
   if (privatePhotoKey !== key || privatePhotoDraft !== draft || !dialog.open) return;
-  await api.personal('save_photo', { ...draft.payload, id: draft.id, date: values.get('date'), angle: values.get('angle') });
+  await api.personal('save_photo', { ...draft.payload, id: draft.id, date: values.get('date'), angle: values.get('angle'), profile_key: true });
   privatePhotoDraft = null;
   dialog.close();
   await refreshPersonal();
