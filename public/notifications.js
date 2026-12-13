@@ -33,6 +33,8 @@ async function setupChatNotifications(panel, challenge) {
     status.textContent = 'Chattnotiser finns i den publicerade appen.';
     return;
   }
+  const android = /Android/.test(navigator.userAgent);
+  const androidPermissionHelp = 'Öppna Gubbtrim i Chrome. Tryck på ikonen vid adressen, välj Behörigheter → Aviseringar → Tillåt och försök igen.';
   const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const onHomeScreen = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -67,10 +69,12 @@ async function setupChatNotifications(panel, challenge) {
       toggle.checked = enabled;
       const blocked = Notification.permission === 'denied';
       toggle.disabled = blocked && !enabled;
-      status.textContent = blocked ? (enabled ? 'På i Gubbtrim. Enheten blockerar notiser. Tillåt dem i systemets eller webbläsarens inställningar.' :
-        'Tillåt notiser i telefonens eller webbläsarens inställningar för att slå på dem.') :
-        enabled ? 'På för ' + challenge.title + ' på den här enheten.' :
-        'Av för ' + challenge.title + ' på den här enheten.';
+      if (blocked) {
+        const help = android ? androidPermissionHelp : 'Tillåt notiser i telefonens eller webbläsarens inställningar.';
+        status.textContent = (enabled ? 'På i Gubbtrim. Enheten blockerar notiser. ' : '') + help;
+        return;
+      }
+      status.textContent = (enabled ? 'På för ' : 'Av för ') + challenge.title + ' på den här enheten.';
     }
 
     toggle.addEventListener('click', async () => {
@@ -80,11 +84,21 @@ async function setupChatNotifications(panel, challenge) {
       let problem = 'Inställningen kunde inte sparas. Försök igen.';
       try {
         if (enable) {
+          if (android && Notification.permission === 'default') {
+            problem = androidPermissionHelp;
+            status.textContent = 'Välj Tillåt om Chrome frågar. ' + androidPermissionHelp;
+            const permission = await pushStep(() => Notification.requestPermission(), 20000, androidPermissionHelp);
+            if (permission !== 'granted') {
+              display();
+              status.textContent = androidPermissionHelp;
+              return;
+            }
+          }
           if (!subscription) {
             problem = 'Telefonen kunde inte registrera chattnotiser. Försök igen.';
             status.textContent = Notification.permission === 'default' ? 'Väntar på ditt godkännande …' :
               'Registrerar notiser på telefonen …';
-            // WebKit requires this call directly in the tap that enables notifications.
+            // WebKit requests permission from this call in the same tap handler.
             subscription = await pushStep(() => manager.subscribe({
               userVisibleOnly: true, applicationServerKey: serverKey,
             }), 20000, 'Telefonen svarade inte på notisregistreringen. Försök igen från Gubbtrim på hemskärmen.');
