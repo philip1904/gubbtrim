@@ -11,6 +11,8 @@ const trainingKinds = {
 };
 const trainingPreference = () => 'gubbtrim-training-days:' + home.profile?.id;
 const trainingVisible = () => savedJson(trainingPreference(), false);
+const trainingCurvePreference = () => 'gubbtrim-training-curve:' + home.profile?.id;
+const trainingCurveVisible = () => savedJson(trainingCurvePreference(), true);
 let trainingState = null;
 let trainingLoad = null;
 let trainingError = false;
@@ -110,23 +112,66 @@ function trainingDetails(pass) {
 
 const svDistance = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1 });
 
+function trainingChartCard() {
+  return '<section class="card"><div class="section-head"><div><h2>Din träning</h2>' +
+    '<p class="muted" id="training-counter" role="status"></p></div>' +
+    '<label class="check-label"><input type="checkbox" data-show-training-curve aria-controls="training-curve"' +
+    (trainingCurveVisible() ? ' checked' : '') + '>Visa träningskurva</label></div>' +
+    '<div id="training-curve"' + (trainingCurveVisible() ? '' : ' hidden') + '>' +
+    '<div class="graph-wrap" id="training-chart"></div><p class="chart-note" id="training-curve-tip" hidden></p></div></section>';
+}
+
+const loggedTrainingPasses = () => trainingState?.own.filter(pass => pass.kind !== 'challenge');
+
 function renderTrainingCounter() {
   const slot = document.querySelector('#training-counter');
   if (!slot) return;
-  const passes = trainingState?.own;
-  let title = trainingError ? 'Träningspassen kunde inte hämtas.' : 'Hämtar träningspass …';
-  let detail = '';
+  const passes = loggedTrainingPasses();
+  let summary = trainingError ? 'Träningspassen kunde inte hämtas.' : 'Hämtar träningspass …';
   if (passes) {
     const today = todayInSweden();
     const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
     const monday = addDays(today, -((weekday + 6) % 7));
-    const logged = passes.filter(pass => pass.kind !== 'challenge');
-    const thisWeek = logged.filter(pass => pass.date >= monday && pass.date <= today).length;
-    title = number(logged.length) + ' ' + (logged.length === 1 ? 'loggat träningspass' : 'loggade träningspass');
-    detail = '<small>' + number(thisWeek) + ' den här veckan</small>';
+    const thisWeek = passes.filter(pass => pass.date >= monday && pass.date <= today).length;
+    summary = number(passes.length) + ' pass totalt · ' + number(thisWeek) + ' den här veckan';
   }
-  const markup = '<span aria-hidden="true">💪</span><div><strong>' + title + '</strong>' + detail + '</div>';
-  if (slot.innerHTML !== markup) slot.innerHTML = markup;
+  if (slot.textContent !== summary) slot.textContent = summary;
+}
+
+function renderTrainingCurve(range) {
+  const panel = document.querySelector('#training-curve');
+  if (!panel) return;
+  panel.hidden = !trainingCurveVisible();
+  if (panel.hidden) return;
+  const chart = panel.querySelector('#training-chart');
+  const tip = panel.querySelector('#training-curve-tip');
+  tip.hidden = true;
+  const passes = loggedTrainingPasses();
+  if (!passes) {
+    chart.replaceChildren();
+    return;
+  }
+
+  const byDay = new Map();
+  for (const pass of passes) byDay.set(pass.date, (byDay.get(pass.date) ?? 0) + 1);
+  const days = new Set([range.base, ...byDay.keys(), range.end]);
+  if (ownPlaybackDate) days.add(ownPlaybackDate);
+  let total = 0;
+  const points = Array.from(days).sort().map(date => {
+    total += byDay.get(date) ?? 0;
+    return { date, value: total };
+  });
+  const passLabel = point => number(point.value) + ' pass totalt';
+  graph(chart, {
+    ...range, cutoff: ownPlaybackDate, focusDate: ownPlaybackDate, compact: true,
+    min: 0, max: 1, forceRange: true, wholeTicks: true, label: 'Loggade träningspass över tid',
+    series: [{ id: 'training', name: 'Träning', color: 'var(--yellow)', step: true, points }],
+    pointLabel: passLabel, yLabel: value => number(value),
+    pick: point => {
+      tip.textContent = passLabel(point) + ' · ' + formatDay(point.date, true);
+      tip.hidden = false;
+    },
+  });
 }
 
 function renderTrainingFeed() {
@@ -172,12 +217,12 @@ async function refreshTraining(force = false) {
     trainingState = next;
     trainingError = false;
     renderTrainingFeed();
-    if (view === 'profile' && trainingVisible()) updateOwnChart();
+    if (view === 'profile') updateOwnChart();
   } catch {
     if (trainingLoad !== pending) return;
     trainingError = true;
     renderTrainingFeed();
-    if (view === 'profile' && trainingVisible()) updateOwnChart();
+    if (view === 'profile') updateOwnChart();
   } finally {
     if (trainingLoad === pending) {
       trainingLoad = null;

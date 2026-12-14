@@ -351,7 +351,6 @@ function latestOwn(key) {
 function profileChart(startPending) {
   return '<section class="card"><div class="section-head"><div><h2>Din utveckling</h2>' +
     '<p class="muted">Dina exakta mätvärden</p></div>' + (startPending ? '' : metricTabs('own-metric', ownMetric)) + '</div>' +
-    '<div class="training-counter" id="training-counter" role="status"></div>' +
     '<label id="training-toggle" class="check-label"><input type="checkbox" data-show-training' +
     (trainingVisible() ? ' checked' : '') + '>Visa träningsdagar</label>' +
     '<div class="graph-wrap" id="own-chart"></div><div class="chart-note" id="own-tip"></div>' +
@@ -365,7 +364,7 @@ function profileView() {
   const personal = '<div id="personal-section"></div>';
   if (own.start_pending) return pageHeading('Min sida', 'Här följer du ditt eget mål.') +
     (groupOver() ? '<section class="card"><p>Utmaningen är avslutad.</p></section>' : startWeighinCard()) + workoutStars +
-    profileChart(true) + personal;
+    profileChart(true) + trainingChartCard() + personal;
   const current = latestOwn('weight');
   const percent = weightRemaining(current.value, own.start_kg, own.target_kg);
   const latestFat = latestOwn('fat');
@@ -394,7 +393,7 @@ function profileView() {
     completed ? '' : action('log', 'Logga', 'primary', 'log')) + meltWeightCard(own) + workoutStars +
     '<section class="card ' + (completed ? 'final-card' : '') + '"><div class="section-head"><div><h2>' + caption +
     '</h2><p class="muted">' + esc(subtitle) + '</p></div></div><div class="metric-grid">' + metricsHtml +
-    '</div></section>' + profileChart(false) + personal +
+    '</div></section>' + profileChart(false) + trainingChartCard() + personal +
     '<section class="card"><h2>Historik</h2><div class="history">' + (history || '<p class="muted">Dina registreringar visas här.</p>') + '</div></section>';
 }
 
@@ -409,13 +408,14 @@ function chatView() {
     '<div class="form-error" id="chat-error" role="alert"></div></form></section>';
 }
 
-function graphScale(low, high, keepZero = false) {
+function graphScale(low, high, keepZero = false, wholeTicks = false) {
   const padding = (high - low || 1) * .1;
   const floor = keepZero ? low : low - padding;
   const ceiling = high + (keepZero && high !== low ? 0 : padding);
   const guess = (ceiling - floor) / 4;
   const magnitude = 10 ** Math.floor(Math.log10(guess));
-  const step = Math.max(.1, [1, 2, 2.5, 5, 10].find(factor => factor * magnitude >= guess) * magnitude);
+  const niceStep = [1, 2, 2.5, 5, 10].find(factor => factor * magnitude >= guess) * magnitude;
+  const step = wholeTicks ? Math.ceil(niceStep) : Math.max(.1, niceStep);
   const min = Math.floor(floor / step) * step;
   const max = Math.ceil(ceiling / step) * step;
   const ticks = Array.from({ length: Math.round((max - min) / step) + 1 },
@@ -440,7 +440,8 @@ function graph(target, spec) {
   const values = all.map(point => point.value);
   const high = Math.max(spec.max ?? -Infinity, ...values);
   const low = Math.min(spec.min ?? Infinity, ...values);
-  const { max, min, ticks: gridValues } = all.length ? graphScale(low, high, spec.forceRange) : { max: 1, min: 0, ticks: [] };
+  const { max, min, ticks: gridValues } = all.length ?
+    graphScale(low, high, spec.forceRange, spec.wholeTicks) : { max: 1, min: 0, ticks: [] };
   const dx = day => left + (dateNumber(day) - xStart) / (xEnd - xStart) * (right - left);
   const dy = value => top + (max - value) / (max - min) * (bottom - top);
   if (all.length && spec.goal !== undefined && spec.goal >= min && spec.goal <= max &&
@@ -456,7 +457,11 @@ function graph(target, spec) {
     const points = series.points.filter(point => !cutoff || point.date <= cutoff);
     if (!points.length) return '';
     const opacity = selected && selected !== series.id ? .24 : 1;
-    const visible = points.map(point => dx(point.date) + ',' + dy(point.value)).join(' ');
+    const visible = points.map((point, index) => {
+      const x = dx(point.date);
+      const corner = series.step ? x + ',' + dy(points[index - 1]?.value ?? 0) + ' ' : '';
+      return corner + x + ',' + dy(point.value);
+    }).join(' ');
     return '<g opacity="' + opacity + '"><polyline class="curve" points="' + visible + '" stroke="' + series.color +
       '" stroke-width="' + (series.id === selected ? 4 : 2.8) + '"' +
       (series.dash ? ' stroke-dasharray="' + series.dash + '"' : '') + '/>' +
@@ -652,7 +657,7 @@ function ownChartRange() {
   const { own } = group;
   const range = { ...chartRange(), base: own.start_on ?? own.joined_on };
   const training = trainingState?.own;
-  if ((own.start_pending || ownMetric === 'weight') && trainingVisible() && training?.length) {
+  if (training?.length) {
     if (training[0].date < range.base) range.base = training[0].date;
     if (training.at(-1).date > range.end) range.end = training.at(-1).date;
   }
@@ -693,6 +698,7 @@ function updateOwnChart() {
   if (visibleDay) showTrainingDay(trainingFocusDay);
   else document.querySelector('#training-day-detail').replaceChildren();
   controls(document.querySelector('#own-controls'), ownPlaybackDate, 'own', range);
+  renderTrainingCurve(range);
 }
 
 function showPlayback(type, value) {
@@ -1680,6 +1686,11 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('change', async event => {
+  if (event.target.hasAttribute('data-show-training-curve')) {
+    writeJson(trainingCurvePreference(), event.target.checked);
+    renderTrainingCurve(ownChartRange());
+    return;
+  }
   if (event.target.hasAttribute('data-show-training')) {
     writeJson(trainingPreference(), event.target.checked);
     ownPlaybackDate = null;
@@ -1736,6 +1747,12 @@ async function tick(event) {
   try {
     if (view === 'chat') {
       await refreshChat();
+    } else if (view === 'profile') {
+      const now = todayInSweden();
+      if (now !== home.today) {
+        home.today = now;
+        updateOwnChart();
+      }
     } else if (view === 'group' && !playbackDate && !groupFocusDate) {
       const now = todayInSweden();
       const dateChanged = now !== home.today;
@@ -1772,5 +1789,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=21', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=22', { updateViaCache: 'none' }).catch(() => {}));
 }
