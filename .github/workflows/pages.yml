@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -31,6 +32,22 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: public
+      - name: Vänta tills Pages hittar paketet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUBBTRIM_PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" |
+              jq -e --arg name "$GUBBTRIM_PAGES_ARTIFACT" '.artifacts | any(.name == $name and .expired == false)' >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
       - uses: actions/deploy-pages@v4
         id: deploy
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
