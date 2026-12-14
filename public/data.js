@@ -303,8 +303,25 @@ class SupabaseGubbtrim {
   }
 }
 
+const chatReactionKinds = Object.freeze({
+  fist: ['👊', 'Fistbump'],
+  heart: ['❤️', 'Hjärta'],
+  laugh: ['😂', 'Skratt'],
+  happy: ['😊', 'Glad'],
+  sad: ['😢', 'Ledsen'],
+  angry: ['😠', 'Arg'],
+  strong: ['💪', 'Stark'],
+  finger: ['🖕', 'Långfinger'],
+  lift: ['🏋🏻‍♂️', 'Tyngdlyftning'],
+  eggplant: ['🍆', 'Aubergine'],
+  beers: ['🍻', 'Skål'],
+  pizza: ['🍕', 'Pizza'],
+  bacon: ['🥓', 'Bacon'],
+});
+
 const demoDatabaseKey = 'gubbtrim-demo-v1';
 const demoSessionKey = 'gubbtrim-demo-active-v1';
+const demoReaction = value => typeof value === 'string' ? { id: value, kind: 'fist' } : value;
 
 function seedDemo() {
   const today = todayInSweden();
@@ -522,7 +539,9 @@ class DemoGubbtrim {
     if (action === 'chat') return group.messages.map(message => {
       const author = group.members.find(item => item.id === message.profile_id);
       return { ...message, name: author.name, color: author.color,
-        reactions: message.reactions.map(id => ({ id, name: group.members.find(item => item.id === id).name })) };
+        reactions: message.reactions.map(demoReaction)
+          .filter(reaction => reaction.kind === 'fist' || Number(payload.reaction_catalog) === 2)
+          .map(reaction => ({ ...reaction, name: group.members.find(item => item.id === reaction.id).name })) };
     });
     if (action === 'entry') {
       const { date, weight = null, fat = null, muscle = null, challenge_ids: ids } = payload;
@@ -558,10 +577,25 @@ class DemoGubbtrim {
       id: payload.message_id, profile_id: profile.id, parent_id: payload.parent_id,
       text: payload.text, photo: payload.photo, created_at: new Date().toISOString(), reactions: [],
     });
+    if (action === 'edit_message') {
+      const message = group.messages.find(item => item.id === payload.message_id && item.profile_id === profile.id);
+      if (!message) throw new Error('Du kan bara redigera dina egna meddelanden.');
+      const text = (payload.text ?? '').trim();
+      if (text.length > 1500 || (!text && !message.photo)) throw new Error('Skriv ett meddelande på upp till 1 500 tecken.');
+      if (message.text === text) return { ok: true };
+      if ((message.edited_at ?? null) !== (payload.edited_at ?? null))
+        throw new Error('Meddelandet har ändrats. Stäng rutan och öppna det igen.');
+      message.text = text;
+      message.edited_at = new Date().toISOString();
+    }
     if (action === 'reaction') {
       const message = group.messages.find(item => item.id === payload.message_id);
-      message.reactions = message.reactions.filter(id => id !== profile.id);
-      if (payload.active) message.reactions.push(profile.id);
+      if (!message) throw new Error('Inlägget finns inte i gruppen.');
+      const kind = payload.kind ?? 'fist';
+      if (!Object.hasOwn(chatReactionKinds, kind)) throw new Error('Reaktionen kunde inte sparas.');
+      message.reactions = message.reactions.map(demoReaction).filter(reaction =>
+        reaction.id !== profile.id || (!payload.active && reaction.kind !== kind));
+      if (payload.active) message.reactions.push({ id: profile.id, kind });
     }
     save();
     return { ok: true };

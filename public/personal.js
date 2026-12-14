@@ -54,7 +54,8 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     '<p>Du kan också logga egen träning. Passen syns för gruppen under <strong>Senaste träningen</strong>, där kompisarna kan ge fistbumps. ' +
     'Du kan lägga till minuter för Gym och CrossFit, meter och tid för Rodd och Ski samt cal och tid för Mikkos. ' +
     'På Min sida kan du visa dina träningsdagar i viktkurvan.</p>' +
-    '<p>I chatten kan du skriva, dela bilder och ge fistbumps. <strong>Bilder du delar i chatten kan hela gruppen se.</strong></p>' +
+    '<p>I chatten kan du skriva, redigera dina egna meddelanden och dela bilder. Håll inne 👊 för att välja fler reaktioner. ' +
+    '<strong>Bilder du delar i chatten kan hela gruppen se.</strong></p>' +
     '<h3>Det här är bara ditt</h3><p>På <strong>Min sida</strong> väljer du själv om du vill logga fettprocent, muskelmassa ' +
     'eller mått runt bröstkorg, midja och höft/rumpa. Du kan lägga in ett mått i taget, även en dag då du inte väger dig. ' +
     'Det går lika bra att låta allt vara tomt.</p>' +

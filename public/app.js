@@ -56,6 +56,9 @@ let installPrompt = null;
 let toastTimer;
 let chat = [];
 let chatSignature = '';
+const pendingChatReactions = new Set();
+let fistbumpHold = null;
+let ignoreFistbumpRelease = false;
 let replyTo = null;
 let attachment = null;
 let attachmentUrl = null;
@@ -1012,20 +1015,120 @@ function photoMarkup(message) {
     '" aria-label="Öppna foto"><img alt="Foto från ' + esc(message.name) + '" data-photo-src="' + esc(message.photo) + '"></button>' : '';
 }
 
+const reactionKind = reaction => reaction.kind ?? 'fist';
+
+function messageReactionCounts(message) {
+  const counts = new Map();
+  for (const reaction of message.reactions) {
+    const kind = reactionKind(reaction);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  return Object.entries(chatReactionKinds).map(([kind, [emoji, label]]) => {
+    const count = counts.get(kind);
+    if (!count) return '';
+    return '<button type="button" class="btn quiet" data-who="' + esc(message.id) + '" data-who-kind="' + kind +
+      '" aria-label="' + (kind === 'fist' ? 'Visa vilka som gett fistbumps' : 'Visa vilka som reagerat med ' + label) +
+      '">' + (kind === 'fist' ? '' : emoji + ' ') + count + '</button>';
+  }).join('');
+}
+
 function messageMarkup(message, comments = [], nested = false) {
-  const mine = message.reactions.some(reaction => reaction.id === home.profile.id);
+  const ownMessage = message.profile_id === home.profile.id;
+  const mine = message.reactions.some(reaction => reaction.id === home.profile.id && reactionKind(reaction) === 'fist');
   return '<article class="message" style="--tone:' + tone(message.color) + '"><header class="message-head">' +
     avatar(message.name, message.color) + '<strong>' + esc(message.name) + '</strong><time datetime="' +
-    esc(message.created_at) + '">' + esc(chatTime.format(new Date(message.created_at))) + '</time></header>' +
+    esc(message.created_at) + '">' + esc(chatTime.format(new Date(message.created_at))) + '</time>' +
+    (ownMessage ? '<button type="button" class="btn quiet message-edit" data-edit-message="' + esc(message.id) +
+      '" aria-label="Redigera meddelande" title="Redigera meddelande">⋯</button>' : '') + '</header>' +
     (message.text ? '<p>' + esc(message.text) + '</p>' : '') + photoMarkup(message) +
+    (message.edited_at ? '<small class="message-edited">Redigerat</small>' : '') +
     '<div class="message-actions"><button type="button" class="btn quiet" data-react="' + esc(message.id) +
     '" aria-pressed="' + mine + '" aria-label="' + (mine ? 'Ta bort fistbump' : 'Ge fistbump') + '">👊</button>' +
-    (message.reactions.length ? '<button type="button" class="btn quiet" data-who="' + esc(message.id) +
-      '" aria-label="Visa vilka som gett fistbumps">' + message.reactions.length + '</button>' : '') +
+    '<button type="button" class="btn quiet" data-reaction-picker="' + esc(message.id) +
+    '" aria-label="Fler reaktioner" title="Fler reaktioner">☺+</button>' + messageReactionCounts(message) +
     (nested ? '' : '<button type="button" class="btn quiet" data-reply="' + esc(message.id) + '">Kommentera</button>') +
     '</div>' + (comments.length ? '<div class="comments">' + comments.map(comment => messageMarkup(comment, [], true)).join('') +
       '</div>' : '') + '</article>';
 }
+
+function showMessageEditor(id) {
+  const message = chat.find(item => item.id === id && item.profile_id === home.profile.id);
+  if (!message) return;
+  showDialog('Redigera meddelande', formMarkup('edit_message',
+    '<input type="hidden" name="message_id" value="' + esc(id) + '">' +
+    '<input type="hidden" name="edited_at" value="' + esc(message.edited_at) + '">' +
+    '<label>' + (message.photo ? 'Bildtext' : 'Meddelande') + '<textarea name="text" rows="4" maxlength="1500"' +
+    (message.photo ? '' : ' required') + '>' + esc(message.text) + '</textarea></label>', 'Spara ändringar'));
+  dialog.querySelector('textarea').focus();
+}
+
+function showReactionPicker(id) {
+  const message = chat.find(item => item.id === id);
+  if (!message || pendingChatReactions.has(id)) return;
+  const mine = message.reactions.find(reaction => reaction.id === home.profile.id);
+  const selected = mine && reactionKind(mine);
+  showDialog('Reagera', '<div class="chat-reaction-picker">' +
+    Object.entries(chatReactionKinds).map(([kind, [emoji, label]]) =>
+      '<button type="button" class="btn quiet" data-choose-reaction="' + esc(id) + '" data-reaction-kind="' + kind +
+      '" aria-pressed="' + (selected === kind) + '" aria-label="' + label + '" title="' + label + '">' +
+      emoji + '</button>').join('') + '</div><p class="form-error" data-reaction-error role="alert" hidden></p>');
+}
+
+async function changeMessageReaction(button, id, kind) {
+  const message = chat.find(item => item.id === id);
+  if (!message || pendingChatReactions.has(id)) return;
+  const active = !message.reactions.some(reaction => reaction.id === home.profile.id && reactionKind(reaction) === kind);
+  const inPicker = Boolean(button.dataset.chooseReaction);
+  const errorBox = inPicker ? dialog.querySelector('[data-reaction-error]') : null;
+  if (errorBox) errorBox.hidden = true;
+  pendingChatReactions.add(id);
+  button.disabled = true;
+  try {
+    await api.call('reaction', { challenge_id: group.challenge.id, message_id: id, kind, active });
+    if (inPicker && button.isConnected && dialog.open) dialog.close();
+    await refreshChat({ force: true });
+  } catch (error) {
+    if (!errorBox?.isConnected || !dialog.open) throw error;
+    errorBox.textContent = error.message || 'Reaktionen kunde inte sparas.';
+    errorBox.hidden = false;
+  } finally {
+    pendingChatReactions.delete(id);
+    button.disabled = false;
+  }
+}
+
+function cancelFistbumpHold() {
+  clearTimeout(fistbumpHold?.timer);
+  fistbumpHold = null;
+}
+
+document.addEventListener('pointerdown', event => {
+  const button = event.target.closest('[data-react]');
+  ignoreFistbumpRelease = false;
+  cancelFistbumpHold();
+  if (!button || button.disabled || !event.isPrimary || event.button !== 0) return;
+  fistbumpHold = {
+    id: event.pointerId, x: event.clientX, y: event.clientY,
+    timer: setTimeout(() => {
+      if (!button.isConnected || dialog.open || pendingChatReactions.has(button.dataset.react)) return;
+      // Releasing a long press can produce a click inside the newly opened dialog.
+      ignoreFistbumpRelease = true;
+      showReactionPicker(button.dataset.react);
+    }, 500),
+  };
+});
+document.addEventListener('pointermove', event => {
+  if (fistbumpHold?.id === event.pointerId &&
+      Math.hypot(event.clientX - fistbumpHold.x, event.clientY - fistbumpHold.y) > 10) cancelFistbumpHold();
+}, { passive: true });
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, event => {
+    if (fistbumpHold?.id === event.pointerId) cancelFistbumpHold();
+  });
+}
+app.addEventListener('contextmenu', event => {
+  if (event.target.closest('[data-react]')) event.preventDefault();
+});
 
 function renderMessages(scroll = false) {
   const target = document.querySelector('#messages');
@@ -1053,7 +1156,7 @@ async function refreshChat({ force = false, scroll = false } = {}) {
   const id = group?.challenge.id;
   if (!id || view !== 'chat') return;
   try {
-    const messages = await api.call('chat', { challenge_id: id });
+    const messages = await api.call('chat', { challenge_id: id, reaction_catalog: 2 });
     if (view !== 'chat' || group?.challenge.id !== id) return;
     const signature = JSON.stringify(messages);
     if (force || signature !== chatSignature) {
@@ -1238,6 +1341,18 @@ async function handleForm(form) {
     return;
   }
   const values = new FormData(form);
+  if (kind === 'edit_message') {
+    try {
+      await api.call('edit_message', { challenge_id: group.challenge.id, message_id: values.get('message_id'),
+        edited_at: values.get('edited_at') || null, text: values.get('text').trim() });
+    } catch (error) {
+      void refreshChat();
+      throw error;
+    }
+    if (form.isConnected && dialog.open) dialog.close();
+    await refreshChat({ force: true });
+    return;
+  }
   if (kind === 'training') return saveTraining(form, values);
   if (kind === 'guide_seen') {
     await api.personal('guide_seen');
@@ -1479,18 +1594,18 @@ async function handleClick(button) {
       button.disabled = false;
       throw error;
     }
-  } else if (data.react) {
-    const message = chat.find(item => item.id === data.react);
-    if (!message) return;
-    button.disabled = true;
-    try {
-      await api.call('reaction', { challenge_id: group.challenge.id, message_id: message.id,
-        active: !message.reactions.some(item => item.id === home.profile.id) });
-      await refreshChat({ force: true });
-    } finally { button.disabled = false; }
+  } else if (data.editMessage) {
+    showMessageEditor(data.editMessage);
+  } else if (data.reactionPicker) {
+    showReactionPicker(data.reactionPicker);
+  } else if (data.react || data.chooseReaction) {
+    await changeMessageReaction(button, data.react || data.chooseReaction, data.reactionKind ?? 'fist');
   } else if (data.who) {
-    const names = chat.find(item => item.id === data.who)?.reactions.map(item => item.name);
-    showDialog('Fistbumps 👊', '<p>' + esc(names?.join(', ') || '') + '</p>');
+    const kind = data.whoKind;
+    const names = chat.find(item => item.id === data.who)?.reactions
+      .filter(reaction => reactionKind(reaction) === kind).map(reaction => reaction.name);
+    showDialog(kind === 'fist' ? 'Fistbumps 👊' : 'Reaktioner ' + chatReactionKinds[kind][0],
+      '<p>' + esc(names?.join(', ') || '') + '</p>');
   } else if (data.reply) {
     replyTo = data.reply;
     renderAttachment();
@@ -1507,6 +1622,10 @@ async function handleClick(button) {
 dialog.addEventListener('cancel', event => { if (dialog.dataset.requiredGuide) event.preventDefault(); });
 dialog.addEventListener('close', () => { if (!dialog.open) clearPrivatePhotoPreview(); });
 document.addEventListener('click', event => {
+  if (ignoreFistbumpRelease && event.detail !== 0) {
+    ignoreFistbumpRelease = false;
+    return;
+  }
   const button = event.target.closest('button');
   if (button && !button.disabled) handleClick(button).catch(error => toast(error.message || 'Något gick fel.', true));
 });
@@ -1651,5 +1770,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=19', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=20', { updateViaCache: 'none' }).catch(() => {}));
 }

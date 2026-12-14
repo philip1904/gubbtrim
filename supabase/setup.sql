@@ -80,6 +80,7 @@ create table gubbtrim.messages (
   body text not null default '' check (char_length(body) <= 1500),
   photo text unique,
   created_at timestamptz not null default now(),
+  edited_at timestamptz,
   foreign key (challenge_id, profile_id) references gubbtrim.members,
   check (length(body) > 0 or photo is not null)
 );
@@ -87,6 +88,9 @@ create index messages_by_challenge on gubbtrim.messages(challenge_id, created_at
 create table gubbtrim.reactions (
   message_id uuid not null references gubbtrim.messages on delete cascade,
   profile_id uuid not null references gubbtrim.profiles,
+  kind text not null default 'fist' constraint reactions_kind_check check (kind in (
+    'fist', 'heart', 'laugh', 'happy', 'sad', 'angry', 'strong', 'finger', 'lift', 'eggplant', 'beers', 'pizza', 'bacon'
+  )),
   primary key (message_id, profile_id)
 );
 create table gubbtrim.bumps (
@@ -289,6 +293,8 @@ declare
   parent_id uuid;
   photo text;
   body text;
+  chat_message gubbtrim.messages%rowtype;
+  reaction_kind text;
   response jsonb;
 begin
   if device is null then
@@ -539,9 +545,11 @@ begin
   when 'chat' then
     select coalesce(jsonb_agg(jsonb_build_object(
       'id', m.id, 'profile_id', m.profile_id, 'name', p.name, 'color', gm.color, 'parent_id', m.parent_id,
-      'text', m.body, 'photo', m.photo, 'created_at', m.created_at,
-      'reactions', coalesce((select jsonb_agg(jsonb_build_object('id', rp.id, 'name', rp.name) order by rp.name)
-        from gubbtrim.reactions r join gubbtrim.profiles rp on rp.id = r.profile_id where r.message_id = m.id), '[]'::jsonb)
+      'text', m.body, 'photo', m.photo, 'created_at', m.created_at, 'edited_at', m.edited_at,
+      'reactions', coalesce((select jsonb_agg(jsonb_build_object('id', rp.id, 'name', rp.name, 'kind', r.kind)
+        order by rp.name, rp.id)
+        from gubbtrim.reactions r join gubbtrim.profiles rp on rp.id = r.profile_id
+        where r.message_id = m.id and (r.kind = 'fist' or p_payload->>'reaction_catalog' = '2')), '[]'::jsonb)
     ) order by m.created_at, m.id), '[]'::jsonb) into response
     from gubbtrim.messages m join gubbtrim.profiles p on p.id = m.profile_id
     join gubbtrim.members gm on gm.challenge_id = m.challenge_id and gm.profile_id = m.profile_id
@@ -568,15 +576,38 @@ begin
     insert into gubbtrim.messages(id, challenge_id, profile_id, parent_id, body, photo)
       values (coalesce(message_id, gen_random_uuid()), challenge_id, me, parent_id, body, photo)
       on conflict (id) do nothing;
+  when 'edit_message' then
+    message_id := (p_payload->>'message_id')::uuid;
+    body := btrim(coalesce(p_payload->>'text', ''));
+    select m.* into chat_message from gubbtrim.messages m
+      where m.id = message_id and m.challenge_id = gubbtrim_api.challenge_id and m.profile_id = me
+      for update;
+    if not found then
+      raise exception 'Du kan bara redigera dina egna meddelanden.';
+    end if;
+    if char_length(body) > 1500 or (body = '' and chat_message.photo is null) then
+      raise exception 'Skriv ett meddelande på upp till 1 500 tecken.';
+    end if;
+    if body is distinct from chat_message.body then
+      if chat_message.edited_at is distinct from (p_payload->>'edited_at')::timestamptz then
+        raise exception 'Meddelandet har ändrats. Stäng rutan och öppna det igen.';
+      end if;
+      update gubbtrim.messages m set body = gubbtrim_api.body, edited_at = clock_timestamp()
+        where m.id = chat_message.id;
+    end if;
   when 'reaction' then
     message_id := (p_payload->>'message_id')::uuid;
+    reaction_kind := coalesce(p_payload->>'kind', 'fist');
     if not exists(select 1 from gubbtrim.messages m where m.id = message_id and m.challenge_id = gubbtrim_api.challenge_id) then
       raise exception 'Inlägget finns inte i gruppen.';
     end if;
     if (p_payload->>'active')::boolean is true then
-      insert into gubbtrim.reactions values (message_id, me) on conflict do nothing;
+      insert into gubbtrim.reactions as saved (message_id, profile_id, kind) values (message_id, me, reaction_kind)
+        on conflict on constraint reactions_pkey do update set kind = excluded.kind
+        where saved.kind is distinct from excluded.kind;
     else
-      delete from gubbtrim.reactions r where r.message_id = gubbtrim_api.message_id and r.profile_id = me;
+      delete from gubbtrim.reactions r where r.message_id = gubbtrim_api.message_id and r.profile_id = me
+        and r.kind = reaction_kind;
     end if;
   else
     raise exception 'Okänd åtgärd.';
