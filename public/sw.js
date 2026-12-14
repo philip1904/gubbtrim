@@ -1,4 +1,4 @@
-const cacheName = 'gubbtrim-shell-v18';
+const cacheName = 'gubbtrim-shell-v19';
 const scope = new URL(self.registration.scope);
 const homeUrl = new URL('./', scope).href;
 const indexUrl = new URL('./index.html', scope).href;

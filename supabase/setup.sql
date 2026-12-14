@@ -115,48 +115,46 @@ language plpgsql set search_path = '' as $$
 declare
   challenge gubbtrim.challenges%rowtype;
   cutoff date;
-  last_cutoff date;
-  today date := gubbtrim.today();
+  first_day date;
 begin
   perform pg_advisory_xact_lock(hashtextextended(p_challenge::text, 0));
   select * into strict challenge from gubbtrim.challenges where id = p_challenge;
-  cutoff := date_trunc('week', today::timestamp)::date - 1;
-  if today > challenge.ends_on then
-    cutoff := challenge.ends_on;
-  end if;
-  select max(as_of) into last_cutoff from gubbtrim.snapshots where challenge_id = p_challenge;
-  if cutoff < challenge.started_on or cutoff <= coalesce(last_cutoff, challenge.started_on - 1) then
+  cutoff := least(gubbtrim.today(), challenge.ends_on);
+  if cutoff < challenge.started_on then
     return;
   end if;
-  if 3 > (
-    select count(distinct e.profile_id)
-    from gubbtrim.weight_events e
-    join gubbtrim.members m on m.challenge_id = e.challenge_id and m.profile_id = e.profile_id
-    where e.challenge_id = p_challenge
-      and e.measured_on between challenge.started_on and cutoff
-      and (not challenge.require_start_weighin or m.start_confirmed_on <= cutoff)
-      and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
-      and (e.changed_at at time zone 'Europe/Stockholm')::date > coalesce(last_cutoff, challenge.started_on - 1)
-  ) then
-    return;
-  end if;
-  insert into gubbtrim.snapshots (challenge_id, as_of, goal_kg, lost_kg, remaining_kg)
-  select p_challenge, cutoff,
+
+  -- Refresh the last recorded day and fill any days since then, even if nobody weighed in.
+  select coalesce(max(as_of), challenge.started_on) into first_day
+  from gubbtrim.snapshots where challenge_id = p_challenge and as_of between challenge.started_on and cutoff;
+
+  insert into gubbtrim.snapshots as saved (challenge_id, as_of, goal_kg, lost_kg, remaining_kg)
+  select p_challenge, day.as_of,
     greatest(1, round(sum(m.start_kg - m.target_kg)))::integer,
     round(sum(m.start_kg - coalesce(e.weight, m.start_kg)))::integer,
     round(sum(greatest(0, coalesce(e.weight, m.start_kg) - m.target_kg)))::integer
-  from gubbtrim.members m
+  from (
+    select first_day + offset_days as as_of
+    from generate_series(0, cutoff - first_day) as offsets(offset_days)
+  ) day
+  join gubbtrim.members m on m.challenge_id = p_challenge and m.joined_on <= day.as_of
+    and m.start_kg is not null and m.target_kg is not null
+    and (not challenge.require_start_weighin or m.start_confirmed_on <= day.as_of)
   left join lateral (
     select revisions.weight from (
       select distinct on (e.measured_on) e.weight, e.measured_on from gubbtrim.weight_events e
       where e.challenge_id = m.challenge_id and e.profile_id = m.profile_id
-        and e.measured_on between challenge.started_on and cutoff
-        and (e.changed_at at time zone 'Europe/Stockholm')::date <= cutoff
+        and e.measured_on between challenge.started_on and day.as_of
+        and e.changed_at < ((day.as_of + 1)::timestamp at time zone 'Europe/Stockholm')
       order by e.measured_on desc, e.changed_at desc, e.id desc
     ) revisions where revisions.weight is not null order by revisions.measured_on desc limit 1
   ) e on true
-  where m.challenge_id = p_challenge and m.joined_on <= cutoff
-    and (not challenge.require_start_weighin or m.start_confirmed_on <= cutoff);
+  group by day.as_of
+  having count(*) >= 3
+  on conflict (challenge_id, as_of) do update
+  set goal_kg = excluded.goal_kg, lost_kg = excluded.lost_kg, remaining_kg = excluded.remaining_kg
+  where (saved.goal_kg, saved.lost_kg, saved.remaining_kg)
+    is distinct from (excluded.goal_kg, excluded.lost_kg, excluded.remaining_kg);
 end
 $$;
 

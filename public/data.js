@@ -108,7 +108,6 @@ const todayInSweden = () => stockholmDate.format(new Date());
 const dateNumber = day => Math.round(Date.parse(day + 'T00:00:00Z') / 86400000);
 const dateAt = number => new Date(number * 86400000).toISOString().slice(0, 10);
 const addDays = (day, offset) => dateAt(dateNumber(day) + offset);
-const startOfWeek = day => addDays(day, -(new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7);
 const oneDecimal = value => Math.round(value * 10) / 10;
 const weightRemaining = (weight, start, target) => Math.max(0, Math.round(100 * (weight - target) / (start - target)));
 const randomId = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))]
@@ -331,12 +330,6 @@ function seedDemo() {
   return {
     profiles,
     groups: [{ ...challenge, members, bumps: [{ from: 'demo-johan', to: 'demo-alex', date: today }],
-      snapshots: [
-        { date: day(-28), goal: 31, lost: 2, remaining: 29, percent: 94 },
-        { date: day(-21), goal: 40, lost: 5, remaining: 35, percent: 88 },
-        { date: day(-14), goal: 40, lost: 10, remaining: 30, percent: 75 },
-        { date: day(-7), goal: 40, lost: 14, remaining: 26, percent: 65 },
-      ],
       messages: [
         { id: 'demo-msg-1', profile_id: 'demo-johan', parent_id: null,
           text: 'Hallå gänget! 👊 Då var vi igång.', photo: null,
@@ -364,26 +357,28 @@ function demoSeries(member, group) {
   };
 }
 
-function demoSnapshot(group, today) {
-  const cutoff = today > group.ends_on ? group.ends_on : addDays(startOfWeek(today), -1);
-  const last = group.snapshots.at(-1)?.date ?? addDays(group.started_on, -1);
-  if (cutoff <= last) return;
-  const available = group.members.filter(member => member.joined_on <= cutoff && member.start_kg !== null);
-  if (available.filter(member => member.entries.some(entry =>
-    entry.weight !== null && entry.changed > last && entry.changed <= cutoff && entry.date <= cutoff)).length < 3) return;
-  let goal = 0;
-  let lost = 0;
-  let remaining = 0;
-  for (const member of available) {
-    const weight = member.entries.findLast(entry =>
-      entry.weight !== null && entry.date <= cutoff && entry.changed <= cutoff)?.weight ?? member.start_kg;
-    goal += member.start_kg - member.target_kg;
-    lost += member.start_kg - weight;
-    remaining += Math.max(0, weight - member.target_kg);
+function demoSnapshots(group, today) {
+  const end = today < group.ends_on ? today : group.ends_on;
+  const snapshots = [];
+  for (let date = group.started_on; date <= end; date = addDays(date, 1)) {
+    const available = group.members.filter(member =>
+      member.start_kg !== null && member.joined_on <= date && (member.start_confirmed_on ?? member.joined_on) <= date);
+    if (available.length < 3) continue;
+    let goal = 0;
+    let lost = 0;
+    let remaining = 0;
+    for (const member of available) {
+      const weight = member.entries.findLast(entry =>
+        entry.weight !== null && entry.date <= date && entry.changed <= date)?.weight ?? member.start_kg;
+      goal += member.start_kg - member.target_kg;
+      lost += member.start_kg - weight;
+      remaining += Math.max(0, weight - member.target_kg);
+    }
+    goal = Math.max(1, Math.round(goal));
+    remaining = Math.round(remaining);
+    snapshots.push({ date, goal, lost: Math.round(lost), remaining, percent: Math.round(100 * remaining / goal) });
   }
-  goal = Math.max(1, Math.round(goal));
-  remaining = Math.round(remaining);
-  group.snapshots.push({ date: cutoff, goal, lost: Math.round(lost), remaining, percent: Math.round(100 * remaining / goal) });
+  return snapshots;
 }
 
 class DemoGubbtrim {
@@ -459,7 +454,7 @@ class DemoGubbtrim {
         if (starts < today || payload.ends_on < starts) throw new Error('Välj ett giltigt startdatum och ett slutdatum på eller efter starten.');
         group = { id: randomId(), title: payload.title, owner_id: profile.id, invite_code: randomHex(8).toUpperCase(),
           started_on: starts, require_start_weighin: !!payload.started_on, ends_on: payload.ends_on,
-          members: [], messages: [], snapshots: [], bumps: [] };
+          members: [], messages: [], bumps: [] };
         store.groups.push(group);
       }
       if (!group.members.some(item => item.id === profile.id)) group.members.push({
@@ -504,14 +499,13 @@ class DemoGubbtrim {
         throw new Error('Fyll i startvikt och en lägre målvikt.');
       member.start_kg = payload.start_kg;
       member.target_kg = payload.target_kg;
+      member.start_confirmed_on = today;
     }
     if (action === 'group') {
-      const { id, title, started_on, ends_on, owner_id, invite_code, require_start_weighin, snapshots, members, bumps } = group;
-      const snapshotCount = snapshots.length;
-      demoSnapshot(group, today);
-      if (snapshots.length !== snapshotCount) save();
+      const { id, title, started_on, ends_on, owner_id, invite_code, require_start_weighin, members, bumps } = group;
       return {
-        challenge: { id, title, started_on, ends_on, owner_id, invite_code, require_start_weighin }, snapshots,
+        challenge: { id, title, started_on, ends_on, owner_id, invite_code, require_start_weighin },
+        snapshots: demoSnapshots(group, today),
         own: { start_kg: member.start_kg, target_kg: member.target_kg, start_pending: member.start_kg === null,
           start_on: require_start_weighin ? started_on : member.joined_on,
           joined_on: member.joined_on < started_on ? started_on : member.joined_on, entries: member.entries },

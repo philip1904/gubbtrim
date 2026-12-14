@@ -49,7 +49,8 @@ function showWelcomeGuide({ required = false, firstWeighin = false, schedule = g
     '<h3>Det här kan kompisarna se</h3><p>Gruppen kan se din <strong>startvikt, målvikt, dina loggade vikter, ' +
     'hur vikten har förändrats och hur långt du har kvar till målet i kg och procent</strong>. ' +
     'Tryck på en kompis för att se viktkurvan eller spela upp allas viktresor samtidigt. ' +
-    'I gruppvyn följer vi också hur mycket vi gått ner tillsammans och hur mycket vi har kvar till det gemensamma målet.</p>' +
+    'Gruppkurvan och Melts ölglas visar hur långt vi har kommit mot det gemensamma målet. ' +
+    'Gruppkurvan får en punkt per dag och räknar varje persons senaste vikt.</p>' +
     '<p>Du kan också logga egen träning. Passen syns för gruppen under <strong>Senaste träningen</strong>, där kompisarna kan ge fistbumps. ' +
     'Du kan lägga till minuter för Gym och CrossFit, meter och tid för Rodd och Ski samt cal och tid för Mikkos. ' +
     'På Min sida kan du visa dina träningsdagar i viktkurvan.</p>' +

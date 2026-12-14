@@ -214,7 +214,7 @@ function groupView() {
   const datePill = '<span class="date-pill">' + icon('calendar') + esc(finish ? 'Avslutad' : 'Slut ' + endDate) + '</span>';
   const first = pageHeading(group.challenge.title, description, datePill + action('invite', 'Bjud in', 'quiet', 'share'));
   const hero = '<section class="card group-card" aria-labelledby="team-caption"><div class="group-top"><div>' +
-    '<div class="eyebrow">' + (finish ? 'Slutresultat' : 'Gruppens avstämning') + '</div><h2 id="team-caption">Vårt gemensamma mål</h2></div>' +
+    '<div class="eyebrow">' + (finish ? 'Slutresultat' : 'Gruppens viktresa') + '</div><h2 id="team-caption">Vårt gemensamma mål</h2></div>' +
     '<div class="switch" aria-label="Grafenhet"><button data-unit="kg" aria-pressed="' + (unit === 'kg') +
     '">kg</button><button data-unit="percent" aria-pressed="' + (unit === 'percent') + '">%</button></div></div>' +
     '<div class="hero-body"><div id="team-stats"></div><div class="graph-wrap" id="team-chart"></div></div>' +
@@ -531,7 +531,7 @@ function updateTeamStats(snapshot) {
   const milestone = document.querySelector('#milestone');
   if (!target || !milestone) return;
   if (!snapshot) {
-    target.innerHTML = '<p class="hero-meta">Gruppens totalsiffror visas när minst tre kompisar har loggat vikt inför en avstämning.</p>';
+    target.innerHTML = '<p class="hero-meta">Gruppens totalsiffror visas när minst tre kompisar har sparat sin startvikt.</p>';
     milestone.hidden = true;
     return;
   }
@@ -586,16 +586,12 @@ function updateGroupCharts() {
   const latestSnapshot = group.snapshots.findLast(snapshot => !(playbackDate || groupFocusDate) || snapshot.date <= (groupFocusDate || playbackDate));
   updateTeamStats(latestSnapshot);
   const groupSeries = group.snapshots.map(snapshot => ({ date: snapshot.date, value: unit === 'kg' ? snapshot.remaining : snapshot.percent, snapshot }));
-  const baseline = group.snapshots[0] && {
-    date: range.base, value: unit === 'kg' ? group.snapshots[0].goal : 100,
-    snapshot: { date: range.base, goal: group.snapshots[0].goal, remaining: group.snapshots[0].goal, percent: 100, lost: 0 },
-  };
   graph(document.querySelector('#team-chart'), {
     ...range, focusDate: groupFocusDate || playbackDate, cutoff: playbackDate, compact: true, goal: 0, min: 0,
     max: unit === 'percent' ? 100 : 5, forceRange: true,
     label: 'Vårt gemensamma mål i ' + (unit === 'kg' ? 'kilogram' : 'procent'),
-    series: [{ id: 'group', name: 'Gruppen', color: colors[0], points: baseline ? [baseline, ...groupSeries] : [] }],
-    empty: 'Kurvan visas efter första avstämningen.',
+    series: [{ id: 'group', name: 'Gruppen', color: colors[0], points: groupSeries }],
+    empty: 'Inväntar gruppens startvikter.',
     pointLabel: point => number(point.value) + (unit === 'kg' ? ' kg kvar' : ' % kvar'),
     yLabel: value => number(value) + (unit === 'percent' ? ' %' : ''),
     pick: point => { groupFocusDate = point.date; updateTeamStats(point.snapshot); },
@@ -1655,5 +1651,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=18', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=19', { updateViaCache: 'none' }).catch(() => {}));
 }

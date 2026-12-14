@@ -394,9 +394,9 @@ function updateMeltGroupCard(snapshot) {
     glass.dataset.complete = 'false';
     glass.dataset.overflow = 'false';
     glass.removeAttribute('aria-valuenow');
-    glass.setAttribute('aria-valuetext', 'Inväntar gruppens första avstämning');
+    glass.setAttribute('aria-valuetext', 'Inväntar gruppens startvikter');
     percentLabel.textContent = '';
-    totalLabel.textContent = 'Glaset fylls efter första avstämningen.';
+    totalLabel.textContent = 'Glaset visar gruppens framsteg när minst tre har sparat sin startvikt.';
     bonusLabel.hidden = true;
     quote.textContent = meltGroupLines[0][1];
     return;

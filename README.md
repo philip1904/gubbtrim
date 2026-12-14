@@ -27,8 +27,8 @@ Deltagare slår på chattnotiser under **Utmaningar och inställningar** för de
 - Startvikt och målvikt låses vid anmälan. Invägningar kan fyllas i och rättas fram till slutdagen, med en post per mätdag. Datum och dagliga fistbumps följer svensk tid.
 - En utmaning med gemensam start använder vikten från sin startdag. Redan anmälda bekräftar startvikten från startdagen. Nya deltagare kan gå med från startdagen och använda den dagens vikt vid en senare registrering. Tidigare mätningar ingår inte i den utmaningens grafer eller avstämningar.
 - Gruppen ser varje medlems låsta startvikt, målvikt, senaste vikt och förändring. Viktgrafen växlar mellan kg och andelen av det egna målet som är kvar. Fett och muskelmassa visas i gruppen som förändring från första registreringen. De exakta värdena för fett och muskler visas under Min sida.
-- Gruppkurvan publiceras vid en veckoavstämning när minst tre medlemmar har ändrat en viktregistrering sedan förra publiceringen. Avstämningen visas när appen öppnas efter periodens slut. Sista möjliga avstämningen gäller hela slutdagen och följer samma regel. Viktnedgången är gruppens samlade faktiska viktförändring. Kvarvarande kilo summeras upp till varje persons mål. Båda siffrorna avrundas till hela kilo och procenten bygger på de avrundade gruppvärdena.
-- Appen använder den senaste registrerade vikten till och med slutdatum i deltagarens slutkort. Gruppen ser sin senaste publicerade avstämning. Chatt och fistbumps fortsätter fungera efter slutdatumet.
+- Gruppkurvan får en punkt per dag från det att minst tre medlemmar har registrerat sin startvikt. Varje punkt använder den senaste vikt som varje medlem hade loggat vid den tidpunkten. Startvikten används tills en uppföljningsvikt finns. Kvarvarande kilo summeras upp till varje persons mål. Gruppens samlade förändring och kvarvarande kilo avrundas till hela kilo och procenten bygger på de avrundade gruppvärdena.
+- Appen använder den senaste registrerade vikten till och med slutdatum i deltagarens slutkort. Gruppens sista punkt gäller slutdagen. Chatt och fistbumps fortsätter fungera efter slutdatumet.
 
 ## Dagens challenge
 
