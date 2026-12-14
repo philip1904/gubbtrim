@@ -110,6 +110,25 @@ function trainingDetails(pass) {
 
 const svDistance = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1 });
 
+function renderTrainingCounter() {
+  const slot = document.querySelector('#training-counter');
+  if (!slot) return;
+  const passes = trainingState?.own;
+  let title = trainingError ? 'Träningspassen kunde inte hämtas.' : 'Hämtar träningspass …';
+  let detail = '';
+  if (passes) {
+    const today = todayInSweden();
+    const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
+    const monday = addDays(today, -((weekday + 6) % 7));
+    const logged = passes.filter(pass => pass.kind !== 'challenge');
+    const thisWeek = logged.filter(pass => pass.date >= monday && pass.date <= today).length;
+    title = number(logged.length) + ' ' + (logged.length === 1 ? 'loggat träningspass' : 'loggade träningspass');
+    detail = '<small>' + number(thisWeek) + ' den här veckan</small>';
+  }
+  const markup = '<span aria-hidden="true">💪</span><div><strong>' + title + '</strong>' + detail + '</div>';
+  if (slot.innerHTML !== markup) slot.innerHTML = markup;
+}
+
 function renderTrainingFeed() {
   const slot = document.querySelector('#training-feed');
   if (!slot) return;
@@ -160,7 +179,10 @@ async function refreshTraining(force = false) {
     renderTrainingFeed();
     if (view === 'profile' && trainingVisible()) updateOwnChart();
   } finally {
-    if (trainingLoad === pending) trainingLoad = null;
+    if (trainingLoad === pending) {
+      trainingLoad = null;
+      renderTrainingCounter();
+    }
   }
 }
 

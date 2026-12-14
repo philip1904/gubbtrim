@@ -164,6 +164,7 @@ function render() {
     renderTrainingFeed();
   }
   if (view === 'profile') {
+    renderTrainingCounter();
     updateOwnChart();
     renderPersonal();
     if (!personalState && !personalError) void refreshPersonal();
@@ -350,6 +351,7 @@ function latestOwn(key) {
 function profileChart(startPending) {
   return '<section class="card"><div class="section-head"><div><h2>Din utveckling</h2>' +
     '<p class="muted">Dina exakta mätvärden</p></div>' + (startPending ? '' : metricTabs('own-metric', ownMetric)) + '</div>' +
+    '<div class="training-counter" id="training-counter" role="status"></div>' +
     '<label id="training-toggle" class="check-label"><input type="checkbox" data-show-training' +
     (trainingVisible() ? ' checked' : '') + '>Visa träningsdagar</label>' +
     '<div class="graph-wrap" id="own-chart"></div><div class="chart-note" id="own-tip"></div>' +
@@ -1770,5 +1772,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=20', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=21', { updateViaCache: 'none' }).catch(() => {}));
 }

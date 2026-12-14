@@ -405,6 +405,12 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .workout-star-inline { color: var(--yellow); }
 
 #training-toggle { margin: 4px 0 8px; width: fit-content; }
+.training-counter {
+  display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%;
+  margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: #102a31;
+}
+.training-counter > span { font-size: 1.25rem; }
+.training-counter small { display: block; color: var(--muted); }
 #training-toggle input { cursor: pointer; }
 .training-track { stroke: var(--line); stroke-width: 1; }
 .training-mark { fill: var(--yellow); cursor: pointer; }
