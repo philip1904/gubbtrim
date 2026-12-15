@@ -141,9 +141,9 @@ function renderPersonal() {
   const photoTools = personalState.photos.length > 1 ? '<div class="form-actions private-photo-tools">' +
     action('compare-private-photos', 'Jämför bilder', 'quiet', 'photo') +
     action('play-private-photos', 'Bildresan', 'quiet', 'play') + '</div>' : '';
-  const photoButtons = personalState.photos.map(photo => '<button type="button" class="btn quiet private-photo-row" data-private-photo="' +
-    esc(photo.id) + '">' + icon('photo') + '<span>' + esc(photoAngles[photo.angle]) + '<small>' +
-    esc(formatDay(photo.date, true)) + '</small></span></button>').join('');
+  const photoButtons = personalState.photos.slice(0, 4).map(photo => privatePhotoButton(photo)).join('');
+  const photoArchive = personalState.photos.length > 4 ? '<div class="form-actions private-photo-archive-link">' +
+    action('open-photo-archive', 'Visa alla bilder (' + number(personalState.photos.length) + ')', 'quiet') + '</div>' : '';
   const savedPhoto = privatePhotoKey && personalState.photos.find(photo => photo.id === lastSavedPhoto);
   slot.innerHTML = '<section class="card"><div class="section-head"><div><h2>Mina mått</h2>' +
     '<p class="muted">Frivilligt · Bara du</p></div>' + action('measure', 'Lägg in mått', 'quiet', 'log') + '</div>' +
@@ -158,7 +158,7 @@ function renderPersonal() {
       action('add-private-photo', 'Lägg in bild', 'quiet', 'photo')) + '</div>' +
     (legacyLock ? '<p class="muted">Använd ditt tidigare bildlösenord en sista gång för att öppna bilderna med din Gubbtrim-profil.</p>' :
       photoButtons && privatePhotoKey ? (savedPhoto ? meltPhotoReaction(meltPhotoLine(albumPhotos(), savedPhoto)) : '') +
-        photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' :
+        photoTools + '<div class="private-photo-list">' + photoButtons + '</div>' + photoArchive :
       photoButtons ? '<p class="muted">Bildvalvet kunde inte öppnas.</p>' + action('retry-photo-key', 'Försök igen', 'quiet') :
       '<p class="muted">Dina privata bilder följer med din Gubbtrim-profil.</p>') +
     photoTips + '</section>';
@@ -322,17 +322,25 @@ async function decryptPrivatePhoto(id, key) {
   return new Blob([decrypted], { type: 'image/jpeg' });
 }
 
-async function showPrivatePhoto(id) {
+async function showPrivatePhoto(id, { source, onBack } = {}) {
   const key = privatePhotoKey;
   const photo = personalState?.photos.find(item => item.id === id);
-  if (!key || !photo) return;
+  const canOpen = () => privatePhotoKey === key && view === 'profile' &&
+    (source ? source.isConnected && dialog.open : !dialog.open);
+  if (!key || !photo || !canOpen()) return;
   const photoBlob = await decryptPrivatePhoto(id, key);
-  if (privatePhotoKey !== key || view !== 'profile' || dialog.open) return;
+  if (!canOpen()) return;
   const url = URL.createObjectURL(photoBlob);
-  const description = photoAngles[photo.angle] + ' · ' + formatDay(photo.date, true);
-  showDialog('Min bild', '<div class="form-grid"><img class="expanded-photo" src="' + esc(url) + '" alt="' +
-    esc(description) + '"><p class="muted">' + esc(description) + '</p>' +
+  const description = photoDescription(photo);
+  showDialog('Min bild', '<div class="form-grid">' + (onBack ?
+    '<div class="form-actions"><button type="button" class="btn quiet" data-return-photo-archive>Till bildarkivet</button></div>' : '') +
+    '<img class="expanded-photo" src="' + esc(url) + '" alt="' + esc(description) + '"><p class="muted">' + esc(description) + '</p>' +
     meltPhotoReaction(meltPhotoLine(albumPhotos(), photo)) +
     '<button type="button" class="btn quiet" data-remove-private-photo="' + esc(id) + '">Ta bort bilden</button></div>');
   privatePhotoUrl = url;
+  if (onBack) {
+    const back = dialog.querySelector('[data-return-photo-archive]');
+    back.addEventListener('click', onBack);
+    back.focus();
+  }
 }

@@ -643,7 +643,7 @@ class DemoGubbtrim {
     if (action === 'read') return {
       measurements: profile.measurements, photo_key: profile.photoProfileKey ? null : profile.photoKey ?? null,
       photo_access: profile.photoProfileKey ? 'profile' : profile.privatePhotos.length ? 'legacy' : 'none',
-      photos: profile.privatePhotos.map(({ id, date, angle }) => ({ id, date, angle }))
+      photos: profile.privatePhotos.slice().reverse().map(({ id, date, angle }) => ({ id, date, angle }))
         .sort((a, b) => b.date.localeCompare(a.date)),
     };
     if (action === 'guide_seen') profile.guide_seen = true;

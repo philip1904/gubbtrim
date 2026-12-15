@@ -1520,6 +1520,7 @@ const actions = {
   'add-private-photo': openProfilePhotoForm,
   'retry-photo-key': async () => { await openProfilePhotoKey(); renderPersonal(); },
   'take-private-photo': openPrivateCamera,
+  'open-photo-archive': () => showPrivatePhotoArchive(),
   'compare-private-photos': showPhotoComparison,
   'play-private-photos': showPhotoPlayback,
   'choose-private-photo': () => document.querySelector('#private-file')?.click(),
@@ -1789,5 +1790,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=22', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=23', { updateViaCache: 'none' }).catch(() => {}));
 }

@@ -54,9 +54,9 @@ function albumPhotos() {
   return (personalState?.photos ?? []).slice().reverse();
 }
 
-function photoFilter(photos, minCount = 1) {
+function photoFilter(photos, minCount = 1, selection) {
   const angles = Object.keys(photoAngles).filter(angle => photos.filter(photo => photo.angle === angle).length >= minCount);
-  const initial = angles.find(angle => photos.filter(photo => photo.angle === angle).length >= 2) ?? 'all';
+  const initial = selection ?? angles.find(angle => photos.filter(photo => photo.angle === angle).length >= 2) ?? 'all';
   return '<label>Vinkel<select data-photo-angle><option value="all">Alla vinklar</option>' +
     angles.map(angle => '<option value="' + angle + '"' + (angle === initial ? ' selected' : '') + '>' +
       esc(photoAngles[angle]) + '</option>').join('') + '</select></label>';
@@ -68,6 +68,77 @@ function photosForAngle(photos, angle) {
 
 function photoDescription(photo) {
   return photoAngles[photo.angle] + ' · ' + formatDay(photo.date, true);
+}
+
+function privatePhotoButton(photo, showDate = true) {
+  return '<button type="button" class="btn quiet private-photo-row" data-private-photo="' + esc(photo.id) + '">' +
+    icon('photo') + '<span>' + esc(photoAngles[photo.angle]) +
+    (showDate ? '<small>' + esc(formatDay(photo.date, true)) + '</small>' : '') + '</span></button>';
+}
+
+function showPrivatePhotoArchive({ angle = 'all', page = 0, scrollTop = 0, focusId } = {}) {
+  const photos = personalState?.photos ?? [];
+  if (!privatePhotoKey || !photos.length) return;
+  showDialog('Bildarkiv', '<div class="form-grid photo-archive">' + photoFilter(photos, 1, angle) +
+    '<div class="photo-archive-pages" hidden><button type="button" class="btn quiet" data-archive-newer>Nyare</button>' +
+    '<span class="muted" role="status"></span><button type="button" class="btn quiet" data-archive-older>Äldre</button></div>' +
+    '<p class="form-error" role="alert" hidden></p><div class="photo-archive-days"></div></div>');
+  const archive = dialog.querySelector('.photo-archive');
+  const filter = archive.querySelector('[data-photo-angle]');
+  const pagination = archive.querySelector('.photo-archive-pages');
+  const newer = archive.querySelector('[data-archive-newer]');
+  const older = archive.querySelector('[data-archive-older]');
+  const errorBox = archive.querySelector('[role="alert"]');
+  const days = archive.querySelector('.photo-archive-days');
+  const pageSize = 12;
+
+  function renderPage() {
+    const filtered = photosForAngle(photos, filter.value);
+    const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+    page = Math.min(Math.max(0, page), pageCount - 1);
+    const byDate = new Map();
+    for (const photo of filtered.slice(page * pageSize, (page + 1) * pageSize)) {
+      if (!byDate.has(photo.date)) byDate.set(photo.date, []);
+      byDate.get(photo.date).push(photo);
+    }
+    days.innerHTML = Array.from(byDate, ([date, rows]) => '<section class="photo-archive-day"><h3>' +
+      esc(formatDay(date, true)) + '</h3><div class="private-photo-list">' +
+      rows.map(photo => privatePhotoButton(photo, false)).join('') + '</div></section>').join('');
+    newer.disabled = page === 0;
+    older.disabled = page === pageCount - 1;
+    pagination.hidden = pageCount === 1;
+    pagination.querySelector('[role="status"]').textContent = 'Sida ' + number(page + 1) + ' av ' + number(pageCount);
+    errorBox.hidden = true;
+  }
+
+  filter.addEventListener('change', () => { page = 0; renderPage(); });
+  newer.addEventListener('click', () => { page--; renderPage(); });
+  older.addEventListener('click', () => { page++; renderPage(); });
+  days.addEventListener('click', async event => {
+    const button = event.target.closest('[data-private-photo]');
+    if (!button || button.disabled) return;
+    event.stopPropagation();
+    const id = button.dataset.privatePhoto;
+    const previous = { angle: filter.value, page, scrollTop: dialog.scrollTop, focusId: id };
+    button.disabled = true;
+    errorBox.hidden = true;
+    try {
+      await showPrivatePhoto(id, { source: button, onBack: () => showPrivatePhotoArchive(previous) });
+    } catch (error) {
+      if (button.isConnected && dialog.open) {
+        errorBox.textContent = error.message || 'Bilden kunde inte öppnas.';
+        errorBox.hidden = false;
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+  renderPage();
+  if (focusId) {
+    const last = [...days.querySelectorAll('[data-private-photo]')].find(button => button.dataset.privatePhoto === focusId);
+    last?.focus({ preventScroll: true });
+    dialog.scrollTop = scrollTop;
+  }
 }
 
 function showPhotoComparison() {
