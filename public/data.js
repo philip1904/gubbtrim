@@ -612,7 +612,9 @@ class DemoGubbtrim {
       const feed = sessions.slice().sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
       return { joined_on: member.joined_on, feed: feed.slice(0, 20).map(({ reactions, ...item }) => {
         const profile = group.members.find(peer => peer.id === item.profile_id);
-        return { ...item, name: profile.name, color: profile.color, bumps: reactions.length, bumped: reactions.includes(profileId) };
+        return { ...item, name: profile.name, color: profile.color, bumps: reactions.length, bumped: reactions.includes(profileId),
+          bump_names: item.profile_id === profileId ?
+            group.members.filter(peer => reactions.includes(peer.id)).map(peer => peer.name).sort() : [] };
       }), own: feed.filter(item => item.profile_id === profileId).reverse()
         .map(({ date, kind, km, minutes, meters, seconds, calories }) => ({ date, kind, km, minutes, meters, seconds, calories })) };
     }

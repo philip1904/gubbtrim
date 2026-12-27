@@ -1125,7 +1125,8 @@ begin
         select jsonb_agg(jsonb_build_object('id', s.id, 'profile_id', s.profile_id, 'date', s.trained_on,
           'kind', s.kind, 'km', s.distance_km, 'minutes', s.minutes,
           'meters', s.distance_m, 'seconds', s.duration_seconds, 'calories', s.calories, 'name', p.name, 'color', m.color,
-          'bumps', r.number, 'bumped', coalesce(r.mine, false)) order by s.trained_on desc, s.created_at desc, s.id)
+          'bumps', r.number, 'bumped', coalesce(r.mine, false),
+          'bump_names', r.names) order by s.trained_on desc, s.created_at desc, s.id)
         from (select * from gubbtrim.training_sessions where challenge_id = group_id
           -- Earlier PWA releases only understand the original activities.
           and (supports_machines or kind not in ('rowing', 'ski', 'mikkos'))
@@ -1133,8 +1134,11 @@ begin
         join gubbtrim.members m on m.challenge_id = s.challenge_id and m.profile_id = s.profile_id
         join gubbtrim.profiles p on p.id = s.profile_id
         cross join lateral (
-          select count(*) as number, bool_or(b.profile_id = me) as mine
-          from gubbtrim.training_reactions b where b.challenge_id = s.challenge_id and b.session_id = s.id
+          select count(*) as number, bool_or(b.profile_id = me) as mine,
+            coalesce(jsonb_agg(reactor.name order by reactor.name, reactor.id)
+              filter (where s.profile_id = me), '[]'::jsonb) as names
+          from gubbtrim.training_reactions b join gubbtrim.profiles reactor on reactor.id = b.profile_id
+          where b.challenge_id = s.challenge_id and b.session_id = s.id
         ) r
       ), '[]'::jsonb),
       'own', coalesce((

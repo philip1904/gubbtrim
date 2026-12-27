@@ -186,7 +186,8 @@ function renderTrainingFeed() {
     const count = pass.bumps;
     const date = pass.date === current ? 'Idag' : formatDay(pass.date);
     const routine = !details && pass.kind === 'walking' ? 'tog en promenad' : info.verb + (details ? ' ' + details : '');
-    const bump = own ? (count ? '<span class="training-own-bumps" aria-label="' + count + ' fistbumps">👊 ' + count + '</span>' : '') :
+    const bump = own ? (count ? '<button class="btn quiet training-bump training-own-bumps" type="button" data-training-who="' +
+      esc(pass.id) + '" aria-label="Visa vilka som gett fistbumps">👊 ' + number(count) + '</button>' : '') :
       '<button class="btn quiet training-bump" type="button" data-training-bump="' + esc(pass.id) +
       '" aria-pressed="' + pass.bumped + '" aria-label="' + esc((pass.bumped ? 'Ta tillbaka fistbump till ' : 'Ge fistbump till ') +
       pass.name + ' för ' + info.label) + '">' + (count ? '👊 ' + count : '👊') + '</button>';
@@ -245,6 +246,15 @@ async function toggleTrainingBump(button) {
     if (hadFocus && !button.isConnected && document.activeElement === document.body)
       document.querySelector('[data-training-bump="' + id + '"]')?.focus();
   }
+}
+
+function showTrainingBumps(id) {
+  const pass = trainingState?.feed.find(item => item.id === id && item.profile_id === home.profile.id);
+  if (!pass) return;
+  const names = pass.bump_names ?? [];
+  showDialog('Fistbumps 👊', names.length ?
+    '<ul class="training-bump-names">' + names.map(name => '<li>' + esc(name) + '</li>').join('') + '</ul>' :
+    '<p class="muted">Namnen kunde inte hämtas.</p>');
 }
 
 function showTrainingDay(day) {

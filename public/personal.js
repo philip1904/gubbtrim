@@ -146,13 +146,15 @@ function renderPersonal() {
     action('open-photo-archive', 'Visa alla bilder (' + number(personalState.photos.length) + ')', 'quiet') + '</div>' : '';
   const savedPhoto = privatePhotoKey && personalState.photos.find(photo => photo.id === lastSavedPhoto);
   slot.innerHTML = '<section class="card"><div class="section-head"><div><h2>Mina mått</h2>' +
-    '<p class="muted">Frivilligt · Bara du</p></div>' + action('measure', 'Lägg in mått', 'quiet', 'log') + '</div>' +
+    '<p class="muted">Frivilligt · Bara du</p></div><div class="form-actions">' +
+    action('measure', 'Lägg in mått', 'quiet', 'log') +
+    (personalState.measurements.length ? action('edit-measurement', 'Ändra mått', 'quiet') : '') + '</div></div>' +
     '<div class="tabs measure-tabs" role="tablist" aria-label="Kroppsmått">' + paths.map(path =>
       '<button type="button" role="tab" data-body-metric="' + path.key + '" aria-selected="' +
       (path.key === bodyMetric) + '">' + esc(path.label) + '</button>').join('') + '</div>' +
     (latest ? '<p class="measure-latest"><strong>' + esc(number(latest.value, 1)) + ' cm</strong><span class="muted">' +
       esc(formatDay(latest.date, true)) + '</span></p>' : '') +
-    '<div class="graph-wrap" id="measure-chart"></div><p class="chart-note" id="measure-detail"></p>' + measureTips + '</section>' +
+    '<div class="graph-wrap" id="measure-chart"></div><div class="chart-note" id="measure-detail"></div>' + measureTips + '</section>' +
     '<section class="card"><div class="section-head"><div><h2>Mina bilder</h2><p class="muted">Frivilligt · Bara du</p></div>' +
     (legacyLock ? action('unlock-photos', 'Flytta bilder till profilen', 'quiet', 'photo') :
       action('add-private-photo', 'Lägg in bild', 'quiet', 'photo')) + '</div>' +
@@ -167,7 +169,13 @@ function renderPersonal() {
     base: selected.points[0]?.date, end: latest?.date, label: selected.label + ' över tid',
     series: [{ id: selected.key, color: colors[0], name: selected.label, points: selected.points }],
     empty: 'Lägg in ett mått för att börja din kurva.', pointLabel: labelPoint, yLabel: value => number(value, 1),
-    pick: point => { document.querySelector('#measure-detail').textContent = labelPoint(point) + ' · ' + formatDay(point.date, true); },
+    pick: point => {
+      const detail = document.querySelector('#measure-detail');
+      const button = detail.querySelector('[data-edit-measure]');
+      if (button?.dataset.editMeasure === point.date) return;
+      detail.innerHTML = '<span>' + esc(labelPoint(point) + ' · ' + formatDay(point.date, true)) + '</span> ' +
+        '<button class="btn quiet" type="button" data-edit-measure="' + esc(point.date) + '">Ändra</button>';
+    },
   });
 }
 
@@ -177,6 +185,29 @@ function showMeasure() {
     '<p class="muted">Bara du ser måtten. Fyll i ett eller flera värden. Mått du lämnar tomma ändras inte.</p>' +
     '<label>Mätdatum<input name="date" type="date" value="' + day + '" max="' + day + '" required></label>' +
     Object.entries(measurementLabels).map(([key, label]) => field(key, label + ' i cm')).join('') + measureTips, 'Spara mått'));
+}
+
+function showMeasureEditor(date) {
+  const rows = personalState?.measurements.slice().reverse() ?? [];
+  if (!rows.length) return;
+  const selected = rows.find(row => row.date === date) ?? rows[0];
+  showDialog('Ändra kroppsmått', formMarkup('edit_measure',
+    '<label>Mätdatum<select name="date">' + rows.map(row =>
+      '<option value="' + esc(row.date) + '"' + (row === selected ? ' selected' : '') + '>' +
+      esc(formatDay(row.date, true)) + '</option>').join('') + '</select></label>' +
+    Object.entries(measurementLabels).map(([key, label]) => field(key, label + ' i cm')).join(''), 'Spara ändringar'));
+  const form = dialog.querySelector('form');
+  const dates = form.elements.date;
+  const fill = () => {
+    const row = rows.find(item => item.date === dates.value);
+    for (const key of Object.keys(measurementLabels)) {
+      const input = form.elements[key];
+      input.defaultValue = formattedValue(row[key]);
+      input.value = input.defaultValue;
+    }
+  };
+  dates.addEventListener('change', fill);
+  fill();
 }
 
 const encodeText = value => new TextEncoder().encode(value);

@@ -405,8 +405,9 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
   padding: 8px 0; border-top: 1px solid var(--line); }
 .training-list small { display: block; color: var(--muted); }
 .training-list .training-bump { min-width: 44px; padding: 5px 8px; }
-.training-list .training-bump[aria-pressed="true"], .training-own-bumps { color: var(--yellow); }
+.training-list .training-bump[aria-pressed="true"], .training-list .training-own-bumps { color: var(--yellow); }
 .training-list .training-bump[aria-pressed="true"] { border-color: var(--yellow); }
+.training-bump-names { margin: 0; padding-inline-start: 22px; }
 .workout-star-inline { color: var(--yellow); }
 
 #training-toggle { margin: 4px 0 8px; width: fit-content; }

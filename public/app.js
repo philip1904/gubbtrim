@@ -1371,11 +1371,14 @@ async function handleForm(form) {
     next?.();
     return;
   }
-  if (kind === 'measure') {
+  if (kind === 'measure' || kind === 'edit_measure') {
     const payload = { date: values.get('date') };
-    for (const key of Object.keys(measurementLabels)) payload[key] = decimal(values, key, 10, 300);
+    for (const key of Object.keys(measurementLabels)) {
+      const unchanged = kind === 'edit_measure' && values.get(key).trim() === form.elements[key].defaultValue;
+      payload[key] = unchanged ? null : decimal(values, key, 10, 300);
+    }
     const first = Object.keys(measurementLabels).find(key => payload[key] !== null);
-    if (!first) throw new Error('Fyll i minst ett mått.');
+    if (!first) throw new Error(kind === 'edit_measure' ? 'Ändra minst ett mått.' : 'Fyll i minst ett mått.');
     await api.personal('measure', payload);
     bodyMetric = first;
     dialog.close();
@@ -1515,6 +1518,7 @@ const actions = {
   guide: () => showWelcomeGuide(),
   melt: showMelt,
   measure: showMeasure,
+  'edit-measurement': () => showMeasureEditor(),
   'reload-personal': refreshPersonal,
   'unlock-photos': showPhotoUnlock,
   'add-private-photo': openProfilePhotoForm,
@@ -1571,6 +1575,10 @@ async function handleClick(button) {
     bodyMetric = data.bodyMetric;
     renderPersonal();
     document.querySelector('[data-body-metric="' + bodyMetric + '"]')?.focus();
+  } else if (data.editMeasure) {
+    showMeasureEditor(data.editMeasure);
+  } else if (data.trainingWho) {
+    showTrainingBumps(data.trainingWho);
   } else if (data.privatePhoto) {
     await showPrivatePhoto(data.privatePhoto);
   } else if (data.removePrivatePhoto) {
@@ -1790,5 +1798,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=23', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=24', { updateViaCache: 'none' }).catch(() => {}));
 }
