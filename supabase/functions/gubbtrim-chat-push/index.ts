@@ -5,6 +5,7 @@ type Job = {
   id: string;
   attempt: number;
   message_id: string | null;
+  bonus_key?: "january_pushups" | null;
   challenge_id: string;
   endpoint: string;
   keys: { p256dh: string; auth: string };
@@ -50,11 +51,15 @@ async function deliver(job: Job, keys: VapidKeys): Promise<DeliveryStatus> {
   if (!supportedEndpoint(job.endpoint)) return "invalid";
   let request;
   try {
-    const payload = JSON.stringify({ challenge_id: job.challenge_id, test: job.message_id === null });
+    const payload = JSON.stringify({
+      challenge_id: job.challenge_id,
+      test: job.message_id === null && !job.bonus_key,
+      bonus: job.bonus_key,
+    });
     request = webPush.generateRequestDetails({ endpoint: job.endpoint, keys: job.keys }, payload, {
       TTL: 300,
       urgency: "normal",
-      topic: job.message_id?.replaceAll("-", "") ?? "gubbtrim-test",
+      topic: job.bonus_key ?? job.message_id?.replaceAll("-", "") ?? "gubbtrim-test",
       vapidDetails: { subject: contact, publicKey: keys.publicKey, privateKey: keys.privateKey },
     });
   } catch {

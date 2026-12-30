@@ -20,7 +20,9 @@ Om du har källkoden kan du bygga en separat lokal demo med `node scripts/make-d
 
 Publicera `supabase/functions/gubbtrim-chat-push` som Supabase Edge Function och kör `supabase/chat_push.sql` efter grundinstallationen. Funktionen autentiserar anrop med engångsbiljetter från databasen. Lägg dess HTTPS-adress i Vault med namnet `gubbtrim_chat_push_url` och kör `select gubbtrim.kick_chat_push();` för att starta den första körningen.
 
-Deltagare slår på chattnotiser under **Utmaningar och inställningar** för den öppna gruppen och den aktuella enheten.
+Deltagare slår på chattnotiser och bonusinbjudningar under **Utmaningar och inställningar** för den öppna gruppen och den aktuella enheten.
+
+Januaribonusen för Gubbtrim 2027 installeras med `supabase/pushup_bonus.sql` efter chattnotiserna och efter att Gubbtrim 2027 har skapats. Den befintliga notiskörningen köar bonusinbjudan från klockan 10.00 svensk tid på startdagen.
 
 ## Så räknas grafen
 

@@ -231,6 +231,14 @@ class SupabaseGubbtrim {
     });
   }
 
+  async pushupBonus(action, payload) {
+    const session = await this.ensureSession();
+    if (!session) throw new Error('Logga in igen.');
+    return this.request('/rest/v1/rpc/gubbtrim_pushup_bonus', {
+      method: 'POST', token: session.access_token, body: { p_action: action, p_payload: payload },
+    });
+  }
+
   async workout(challengeId, action = 'state', date = null, movement = null, checked = null) {
     const session = await this.ensureSession();
     if (!session) throw new Error('Logga in igen.');
@@ -400,6 +408,34 @@ function demoSnapshots(group, today) {
 
 class DemoGubbtrim {
   demo = true;
+
+  async pushupBonus(action, payload) {
+    const store = this.read();
+    const profileId = savedJson(demoSessionKey, null);
+    const challenge = store.groups.find(item => item.id === payload.challenge_id);
+    if (!challenge?.members.some(member => member.id === profileId)) throw new Error('Du behöver vara med i gruppen.');
+    const today = todayInSweden();
+    if (challenge.id !== 'demo-challenge' || today < januaryBonusStart) return null;
+    const targets = [10,12,14,16,18,20,10,20,22,24,26,28,30,15,30,32,34,36,38,40,20,40,43,46,49,52,55,25,60,65,70];
+    challenge.pushupBonus ??= {};
+    if (action === 'join' && !challenge.pushupBonus[profileId]) {
+      if (today !== januaryBonusStart) throw new Error('Anmälan stängde efter startdagen.');
+      challenge.pushupBonus[profileId] = {};
+    }
+    const entries = challenge.pushupBonus[profileId];
+    if (action === 'log') {
+      if (!entries) throw new Error('Gå med i januaribonusen först.');
+      const date = payload.date;
+      const target = targets[dateNumber(date) - dateNumber(januaryBonusStart)];
+      if (!target || date > today || today > addDays(januaryBonusStart, 30) ||
+        !Number.isInteger(payload.reps) || payload.reps < 0 || payload.reps > target) {
+        throw new Error('Kontrollera datum och antal armhävningar.');
+      }
+      entries[date] = payload.reps;
+    }
+    if (action !== 'read') writeJson(demoDatabaseKey, store);
+    return { today, starts_on: januaryBonusStart, targets, joined: Boolean(entries), entries: entries ?? {} };
+  }
 
   read() {
     let store = savedJson(demoDatabaseKey, null);

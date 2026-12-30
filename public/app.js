@@ -160,6 +160,7 @@ function render() {
     '</div></main><nav class="mobile-nav" aria-label="Appmeny">' + nav() + '</nav></div>';
   renderWorkout();
   if (view === 'group') {
+    renderPushupBonus();
     updateGroupCharts();
     renderTrainingFeed();
   }
@@ -242,7 +243,7 @@ function groupView() {
     '<div class="series-toolbar"><div class="legend" id="legend"></div><div id="weight-switch"></div></div>' +
     '<div class="graph-wrap" id="friends-chart"></div><div class="chart-note" id="friends-tip"></div>' +
     '<div class="play-controls" id="group-controls"></div></section>';
-  return first + startWeighinCard() + '<div class="workout-slot" id="workout-card"></div>' +
+  return first + startWeighinCard() + '<div class="workout-slot" id="pushup-bonus"></div><div class="workout-slot" id="workout-card"></div>' +
     hero + meltGroupCard() + '<div id="training-feed"></div><div class="graph-grid">' + charts + friends +
     '</div><div class="workout-slot" id="workout-standings"></div>';
 }
@@ -1268,6 +1269,7 @@ async function loadGroup(id, initial = false) {
   group = await api.call('group', { challenge_id: id });
   if (newGroup) {
     resetTraining();
+    resetPushupBonus();
     ownMetric = 'weight';
     workoutState = null;
     ++workoutRequest;
@@ -1287,6 +1289,7 @@ async function loadGroup(id, initial = false) {
   render();
   refreshWorkout();
   void refreshTraining();
+  void refreshPushupBonus();
 }
 
 async function bootstrap(wanted, recoveryCode = null) {
@@ -1295,21 +1298,28 @@ async function bootstrap(wanted, recoveryCode = null) {
   if (home.profile?.id !== previous) {
     resetPersonal();
     resetTraining();
+    resetPushupBonus();
     meltPouredGroups.clear();
   }
   const launch = new URL(location.href);
   const inviteParam = launch.searchParams.get('join');
   const invite = inviteGroupId(inviteParam);
   const chatId = inviteGroupId(launch.searchParams.get('chat'));
+  const bonusId = inviteGroupId(launch.searchParams.get('bonus'));
   const choices = home.challenges.map(item => item.id);
   const stored = savedJson(groupIdKey, null);
-  const chosen = [wanted, invite, chatId, stored, choices[0]].find(candidate => choices.includes(candidate));
+  const chosen = [wanted, invite, chatId, bonusId, stored, choices[0]].find(candidate => choices.includes(candidate));
+  const openBonus = !wanted && !invite && !chatId && bonusId && bonusId === chosen;
   if (chosen) {
     await loadGroup(chosen, true);
     if (!wanted && !invite && chatId === chosen) {
       launch.searchParams.delete('chat');
       history.replaceState(null, '', launch.href);
       navigate('chat');
+    }
+    if (openBonus) {
+      launch.searchParams.delete('bonus');
+      if (location.protocol !== 'file:') history.replaceState(null, '', launch.href);
     }
   }
   else {
@@ -1318,7 +1328,11 @@ async function bootstrap(wanted, recoveryCode = null) {
     ++workoutRequest;
     render();
   }
-  const next = inviteParam && !choices.includes(invite) && !wanted ? () => showLogin('join') : null;
+  const next = inviteParam && !choices.includes(invite) && !wanted ? () => showLogin('join') :
+    openBonus ? async () => {
+      await refreshPushupBonus();
+      if (view === 'group' && group?.challenge.id === bonusId && !dialog.open) showPushupBonusInfo();
+    } : null;
   if (home.profile && !home.profile.guide_seen) showWelcomeGuide({ required: true, next, recoveryCode });
   else if (recoveryCode) showRecovery(recoveryCode);
   else next?.();
@@ -1349,6 +1363,12 @@ async function handleForm(form) {
     return;
   }
   const values = new FormData(form);
+  if (kind === 'pushup_bonus') {
+    await savePushupBonus('log', { date: values.get('date'), reps: Number(values.get('reps')) });
+    if (form.isConnected && dialog.open) dialog.close();
+    toast('Armhävningarna är sparade.');
+    return;
+  }
   if (kind === 'edit_message') {
     try {
       await api.call('edit_message', { challenge_id: group.challenge.id, message_id: values.get('message_id'),
@@ -1495,6 +1515,7 @@ function navigate(key) {
   view = key;
   render();
   if (key !== 'chat') void refreshTraining();
+  if (key === 'group') void refreshPushupBonus();
 }
 
 const actions = {
@@ -1512,6 +1533,17 @@ const actions = {
   'retry-training': () => refreshTraining(true),
   'workout-accept': () => changeWorkout('accept'),
   'workout-decline': () => changeWorkout('decline'),
+  'pushup-info': showPushupBonusInfo,
+  'pushup-log': showPushupBonusLog,
+  'pushup-join': async () => {
+    await savePushupBonus('join');
+    if (dialog.open) dialog.close();
+    toast('Du är med i januaribonusen!');
+  },
+  'pushup-dismiss': () => {
+    writeJson(bonusDismissalKey(), true);
+    renderPushupBonus();
+  },
   install,
   invite: showInvite,
   menu: showMenu,
@@ -1774,6 +1806,7 @@ async function tick(event) {
       }
     }
     if (view !== 'chat') void refreshTraining();
+    if (view === 'group') void refreshPushupBonus();
     if (view === 'group' || (view === 'profile' &&
       (event?.type === 'visibilitychange' || workoutState?.date !== todayInSweden()))) {
       await refreshWorkout();
@@ -1798,5 +1831,5 @@ start();
 setInterval(tick, 12000);
 document.addEventListener('visibilitychange', tick);
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.GUBBTRIM_STANDALONE) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=24', { updateViaCache: 'none' }).catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?startup=25', { updateViaCache: 'none' }).catch(() => {}));
 }

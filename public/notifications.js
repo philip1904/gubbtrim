@@ -1,6 +1,6 @@
 function chatNotificationSettings(challenge) {
   return '<section class="notification-setting"><label class="check-label">' +
-    '<input type="checkbox" data-chat-notifications disabled>Chattnotiser</label>' +
+    '<input type="checkbox" data-chat-notifications disabled>Chattnotiser och bonusinbjudningar</label>' +
     '<p class="muted" data-chat-notification-status role="status">Hämtar inställningen för ' +
     esc(challenge.title) + ' …</p></section>';
 }

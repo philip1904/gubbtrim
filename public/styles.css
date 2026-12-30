@@ -408,6 +408,15 @@ dialog[data-required-guide] [data-action="close"] { display: none; }
 .training-list .training-bump[aria-pressed="true"], .training-list .training-own-bumps { color: var(--yellow); }
 .training-list .training-bump[aria-pressed="true"] { border-color: var(--yellow); }
 .training-bump-names { margin: 0; padding-inline-start: 22px; }
+.pushup-bonus-card .form-actions { margin-top: 12px; }
+.pushup-bonus-card > .pushup-bonus-image { margin-bottom: 12px; }
+.pushup-bonus-image { display: block; width: 100%; height: auto; max-height: 270px; object-fit: cover; border-radius: 12px; }
+.pushup-bonus-card progress { width: 100%; height: 12px; accent-color: var(--yellow); }
+.pushup-bonus-today { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pushup-schedule { width: 100%; border-collapse: collapse; }
+.pushup-schedule caption { text-align: left; font-weight: 750; padding-bottom: 6px; }
+.pushup-schedule :is(th, td) { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.pushup-schedule [aria-current="date"] { background: #294951; color: var(--yellow); }
 .workout-star-inline { color: var(--yellow); }
 
 #training-toggle { margin: 4px 0 8px; width: fit-content; }

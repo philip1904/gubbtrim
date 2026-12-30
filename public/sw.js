@@ -1,10 +1,11 @@
-const cacheName = 'gubbtrim-shell-v24';
+const cacheName = 'gubbtrim-shell-v25';
 const scope = new URL(self.registration.scope);
 const homeUrl = new URL('./', scope).href;
 const indexUrl = new URL('./index.html', scope).href;
-const sourceFiles = ['./styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './melt.js',
+const sourceFiles = ['./styles.css', './config.js', './data.js', './personal.js', './photos.js', './training.js', './bonus.js', './melt.js',
   './notifications.js', './app.js'];
-const assets = ['./manifest.webmanifest', './assets/brand.webp', './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png'];
+const assets = ['./manifest.webmanifest', './assets/brand.webp', './assets/pushup-bonus.webp',
+  './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png'];
 const shellUrls = new Set([homeUrl, indexUrl, ...[...sourceFiles, ...assets].map(path => new URL(path, scope).href)]);
 
 async function usableResponse(response) {
@@ -75,12 +76,14 @@ self.addEventListener('push', event => {
   let payload;
   try { payload = event.data?.json(); } catch { return; }
   if (!challengeIdPattern.test(payload?.challenge_id ?? '')) return;
-  event.waitUntil(self.registration.showNotification('Gubbtrim', {
-    body: payload.test === true ? 'Testnotis. Chattnotiser är på.' : 'Nytt meddelande i chatten',
+  const bonus = payload.bonus === 'january_pushups';
+  event.waitUntil(self.registration.showNotification(bonus ? 'Gubbtrim 💪 Januaribonus' : 'Gubbtrim', {
+    body: bonus ? '1 000 armhävningar i januari! Börja med 10 idag. Anmälan är öppen idag.' :
+      payload.test === true ? 'Testnotis. Chattnotiser är på.' : 'Nytt meddelande i chatten',
     icon: new URL('./assets/icon-192.png', self.registration.scope).href,
-    tag: (payload.test === true ? 'gubbtrim-test-' : 'gubbtrim-chat-') + payload.challenge_id,
-    renotify: true,
-    data: { challengeId: payload.challenge_id },
+    tag: (bonus ? 'gubbtrim-bonus-' : payload.test === true ? 'gubbtrim-test-' : 'gubbtrim-chat-') + payload.challenge_id,
+    renotify: !bonus,
+    data: { challengeId: payload.challenge_id, bonus },
   }));
 });
 
@@ -89,7 +92,7 @@ self.addEventListener('notificationclick', event => {
   const challengeId = event.notification.data?.challengeId;
   if (!challengeIdPattern.test(challengeId ?? '')) return;
   const url = new URL('./', self.registration.scope);
-  url.searchParams.set('chat', challengeId);
+  url.searchParams.set(event.notification.data.bonus ? 'bonus' : 'chat', challengeId);
   event.waitUntil((async () => {
     const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const chat = tabs.find(tab => tab.url === url.href);
